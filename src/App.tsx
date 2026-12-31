@@ -1565,6 +1565,14 @@ export default function App() {
                     </span>
                   )}
                 </div>
+                {exportProgress.phase === "done" &&
+                  typeof exportProgress.voiceCount === "number" &&
+                  typeof exportProgress.totalScenes === "number" &&
+                  exportProgress.voiceCount < exportProgress.totalScenes && (
+                    <p className="rounded-lg border border-[#d4a64a]/35 bg-[#d4a64a]/10 px-2.5 py-1.5 text-[11px] text-[#f2cf78] leading-snug">
+                      Sebagian dubbing server belum tersedia ({exportProgress.voiceCount}/{exportProgress.totalScenes}). Pastikan billing Gemini API aktif di Settings &gt; Secrets lalu klik <strong>Siapkan Semua Suara</strong> agar semua bagian terisi penuh suara Charon.
+                    </p>
+                  )}
               </div>
             )}
 

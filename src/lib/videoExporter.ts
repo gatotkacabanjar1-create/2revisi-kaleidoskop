@@ -359,6 +359,9 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
     sceneDurations.push(buf ? Math.max(2.2, buf.duration / playbackRate) : sc.durationSec);
   }
 
+  // Re-resume AudioContext after async asset/audio fetches so currentTime never stalls in strict iframes
+  await audioCtx.resume().catch(() => {});
+
   // Inaudible keep-alive signal so MediaRecorder always has a continuous audio clock even without music/voice
   const keepAliveOsc = audioCtx.createOscillator();
   const keepAliveGain = audioCtx.createGain();
@@ -1666,9 +1669,11 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
     }
   };
 
-  // Start recording locked directly to hardware AudioContext clock (zero drift, zero gap)
+  // Start recording locked to AudioContext clock with monotonic wall-clock fallback
   drawFrame(0);
   recorder.start(500);
+  const wallStartMs = performance.now();
+  const baseAudioTime = audioCtx.currentTime;
 
   await new Promise<void>((resolve, reject) => {
     let rafId = 0;
@@ -1691,19 +1696,22 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
       } catch {
         // ignore
       }
-      if (recorder.state !== "inactive") {
-        try {
-          recorder.requestData();
-        } catch {
-          // ignore
+      drawFrame(totalDurationSec);
+      window.setTimeout(() => {
+        if (recorder.state !== "inactive") {
+          try {
+            recorder.requestData();
+          } catch {
+            // ignore
+          }
+          try {
+            recorder.stop();
+          } catch {
+            // ignore
+          }
         }
-        try {
-          recorder.stop();
-        } catch {
-          // ignore
-        }
-      }
-      resolve();
+        resolve();
+      }, 120);
     };
 
     const onAbort = () => {
@@ -1728,7 +1736,11 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
 
     const step = () => {
       if (done) return;
-      const elapsed = Math.max(0, audioCtx.currentTime - startAudioAt);
+      const audioElapsed = Math.max(0, audioCtx.currentTime - startAudioAt);
+      const wallElapsed = Math.max(0, (performance.now() - wallStartMs) / 1000);
+      // If AudioContext stays suspended in a restricted iframe, smoothly follow wall clock instead of freezing at 28%
+      const audioStalled = audioCtx.state !== "running" || (wallElapsed > 0.8 && audioElapsed < 0.05);
+      const elapsed = audioStalled ? wallElapsed : Math.max(audioElapsed, Math.max(0, audioCtx.currentTime - baseAudioTime) - 0.04);
       drawFrame(Math.min(totalDurationSec, elapsed));
 
       const nowMs = performance.now();
@@ -1782,17 +1794,21 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
     totalScenes: scenes.length,
   });
 
+  const targetMp4Name = `kaleidoskop-kota-banjar-2026-${durationMode}-${isVertical ? "9x16" : "16x9"}.mp4`;
   try {
     const resp = await fetch("/api/convert-mp4", {
       method: "POST",
-      headers: { "Content-Type": "video/webm" },
+      headers: {
+        "Content-Type": "video/webm",
+        "X-Export-Filename": targetMp4Name,
+      },
       body: webmBlob,
       signal,
     });
     if (resp.ok) {
       const mp4Blob = await resp.blob();
       if (mp4Blob && mp4Blob.size > 1024) {
-        const filename = `kaleidoskop-kota-banjar-2026-${durationMode}-${isVertical ? "9x16" : "16x9"}.mp4`;
+        const filename = targetMp4Name;
         const downloadUrl = URL.createObjectURL(mp4Blob);
         const sizeMb = (mp4Blob.size / (1024 * 1024)).toFixed(1);
         triggerDownload(mp4Blob, filename);

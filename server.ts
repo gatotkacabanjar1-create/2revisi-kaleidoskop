@@ -100,7 +100,7 @@ function writeDiskCache(cacheKey: string, entry: CachedAudio) {
 }
 
 const ALLOWED_VOICES = new Set(["Fenrir", "Charon"]);
-const TTS_MODELS = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"] as const;
+const TTS_MODELS = ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"] as const;
 const FALLBACK_TTS_MODEL = "gemini-3.1-flash-tts-preview";
 let rateLimitUntil = 0;
 
@@ -359,11 +359,15 @@ app.post("/api/tts", async (req, res) => {
     const errorObj = err as { status?: number; code?: string | number; message?: string };
     const status = typeof errorObj?.status === "number" ? errorObj.status : 500;
     const msg = errorObj?.message || "Gagal memproses sintesis suara.";
+    const isBillingError =
+      msg.toLowerCase().includes("free tier is not available") ||
+      msg.toLowerCase().includes("billing");
     const isAuthError =
       status === 403 ||
       msg.includes("PERMISSION_DENIED") ||
       msg.includes("API_KEY_INVALID") ||
-      msg.includes("UNAUTHENTICATED");
+      msg.includes("UNAUTHENTICATED") ||
+      isBillingError;
     const isRateLimit =
       status === 429 ||
       msg.includes("429") ||
@@ -377,7 +381,9 @@ app.post("/api/tts", async (req, res) => {
 
     res.status(isRateLimit ? 429 : isAuthError ? 403 : status).json({
       error: isAuthError
-        ? "Akses layanan suara server ditolak (403). Periksa GEMINI_API_KEY pada panel Settings > Secrets."
+        ? (isBillingError
+            ? "Proyek Gemini API memerlukan billing aktif untuk sintesis suara (403). Pilih API key berbayar melalui dialog pemilihan key atau Settings > Secrets."
+            : "Akses layanan suara server ditolak (403). Periksa GEMINI_API_KEY pada panel Settings > Secrets.")
         : isRateLimit
         ? "Kuota sintesis suara pria server tercapai sementara (429). Bagian lain yang sudah tersimpan tetap memakai suara pria terkunci."
         : "Sintesis suara server mengalami gangguan sementara.",
@@ -408,6 +414,8 @@ app.post(
       await new Promise<void>((resolve, reject) => {
         const ff = spawn("ffmpeg", [
           "-y",
+          "-fflags",
+          "+genpts",
           "-i",
           inPath,
           "-c:v",
@@ -428,6 +436,8 @@ app.post(
           "48000",
           "-b:a",
           "192k",
+          "-avoid_negative_ts",
+          "make_zero",
           "-movflags",
           "+faststart",
           outPath,
@@ -446,9 +456,11 @@ app.post(
 
       const mp4Buffer = fs.readFileSync(outPath);
       res.setHeader("Content-Type", "video/mp4");
+      const rawName = typeof req.headers["x-export-filename"] === "string" ? req.headers["x-export-filename"] : "";
+      const safeName = /^[a-zA-Z0-9._-]+\.mp4$/.test(rawName) ? rawName : "kaleidoskop-kota-banjar-2026.mp4";
       res.setHeader(
         "Content-Disposition",
-        'attachment; filename="kaleidoskop-kota-banjar-2026.mp4"'
+        `attachment; filename="${safeName}"`
       );
       res.send(mp4Buffer);
     } catch (err) {
