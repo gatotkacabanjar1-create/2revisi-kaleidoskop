@@ -1,4 +1,6 @@
 import { buildSpokenWeightMap } from "../data/kaleidoskopData";
+import { getLocalTTSManager, type SceneData } from "./local-tts-precache";
+
 
 export type AcousticPreset = "gema-teater" | "studio-radio" | "jernih-natural";
 export type MaleVoiceId = "Fenrir" | "Charon";
@@ -367,6 +369,10 @@ class KaleidoskopAudioEngine {
   private synthProgressRaf: number | null = null;
   private synthWatchdogTimer: number | null = null;
   private activeSessionId = 0;
+  private localTTSManager = getLocalTTSManager();
+  private preCacheStarted = false;
+  private quotaWarningShown = false;
+
 
   private ensureContext(): AudioContext {
     if (!this.ctx) {
@@ -929,6 +935,36 @@ class KaleidoskopAudioEngine {
     }
   }
 
+
+  async startLocalTTSPreCache(scenes: SceneData[]): Promise<void> {
+    if (this.preCacheStarted) return;
+    this.preCacheStarted = true;
+    this.localTTSManager.preCacheAll(scenes).then(result => {
+      console.log(`[AudioEngine] Local TTS pre-cache complete: ${result.cached} cached, ${result.failed} failed`);
+    }).catch(err => {
+      console.error("[AudioEngine] Local TTS pre-cache failed:", err);
+    });
+    this.setupQuotaWarningListener();
+  }
+
+  private setupQuotaWarningListener(): void {
+    const checkQuota = async () => {
+      try {
+        const resp = await fetch("/api/tts/status");
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data.quotaWarning && !this.quotaWarningShown) {
+            this.quotaWarningShown = true;
+            window.dispatchEvent(new CustomEvent("tts-quota-warning", { detail: { estimatedRemaining: data.estimatedQuotaRemaining } }));
+            console.warn(`[AudioEngine] TTS quota warning: ~${data.estimatedQuotaRemaining} requests remaining`);
+          }
+        }
+      } catch { /* ignore */ }
+    };
+    setInterval(checkQuota, 30_000);
+    checkQuota();
+  }
+
   public async playSceneNarration(options: {
     sceneId: string;
     text: string;
@@ -1024,7 +1060,25 @@ class KaleidoskopAudioEngine {
         }
       }
 
-      // Seamless fallback to locked male local voice with 0ms gap
+      // Try local TTS pre-cache first (seamless, same voice)
+      const cacheKey = `${sceneId}|${voiceId}|v8|${spokenText}`;
+      const localCacheKey = this.localTTSManager.getCacheKey(sceneId, spokenText, voiceId);
+      const localCached = await this.localTTSManager.getCache(localCacheKey);
+
+      if (localCached) {
+        // Use local SpeechSynthesis with pre-cached timing
+        onBackendResolved?.("local", "Menggunakan suara lokal cadangan (sudah di-pre-cache)");
+        this.playLocalSpeech(sessionId, spokenText, preset, voiceId, {
+          initialRatio: clampedRatio,
+          onDurationReady,
+          onProgress,
+          onEnded,
+          onUnavailable,
+        });
+        return;
+      }
+
+      // Fallback to regular local speech
       const localVoice = this.getConsistentLocalVoice();
       if (!localVoice || this.lockedLocalIsFemaleFallback) {
         onBackendResolved?.(
