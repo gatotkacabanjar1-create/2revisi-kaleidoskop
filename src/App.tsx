@@ -41,6 +41,8 @@ import {
   audioEngine,
 } from "./lib/audioEngine";
 
+import { getLocalTTSManager, type SceneData } from "./lib/local-tts-precache";
+
 import { ExportProgress, exportPresentationVideo } from "./lib/videoExporter";
 
 type AppTab = "panggung" | "storyboard" | "rekonsiliasi" | "referensi";
@@ -265,6 +267,37 @@ export default function App() {
       img.src = src;
     });
   }, []);
+
+
+  // Initialize local TTS pre-cache on mount
+  useEffect(() => {
+    const initLocalTTS = async () => {
+      const localTTS = getLocalTTSManager();
+      await localTTS.init();
+      
+      // Build scene list from activeScenes
+      const scenes: SceneData[] = activeScenes.map((scene) => ({
+        id: scene.id,
+        text: customNarrations[scene.id] ?? scene.defaultNarration,
+        voice: maleVoiceId,
+      }));
+      
+      // Start background pre-cache
+      localTTS.preCacheAll(scenes);
+      
+      // Listen for quota warnings
+      const handleQuotaWarning = (e: CustomEvent) => {
+        console.warn("TTS quota low:", e.detail.estimatedRemaining);
+        // Could set state to show UI notification
+      };
+      window.addEventListener("tts-quota-warning", handleQuotaWarning as EventListener);
+      
+      return () => {
+        window.removeEventListener("tts-quota-warning", handleQuotaWarning as EventListener);
+      };
+    };
+    initLocalTTS();
+  }, [activeScenes, maleVoiceId, customNarrations]);
 
   // Track previous scene for seamless dual-layer crossfade dissolve (zero dark flash/gap)
   useEffect(() => {
