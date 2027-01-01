@@ -15,6 +15,9 @@ import {
 import {
   AcousticPreset,
   INTER_SCENE_PAUSE_SEC,
+  getPlaybackRateForMode,
+  SCENE_TRANSITION_SEC,
+  estimateLocalSpeechDuration,
   MaleVoiceId,
   audioEngine,
   getBroadcastDspParams,
@@ -132,6 +135,30 @@ function drawCoverImage(
   ctx.restore();
 }
 
+function drawCrestBadge(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement | undefined,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+  pad: number
+) {
+  ctx.save();
+  ctx.shadowColor = "rgba(248,225,166,0.48)";
+  ctx.shadowBlur = Math.max(10, Math.round(w * 0.28));
+  ctx.fillStyle = "rgba(255,255,255,0.94)";
+  roundRectPath(ctx, x, y, w, h, radius);
+  ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = "rgba(240,200,105,0.82)";
+  ctx.lineWidth = Math.max(1.5, w * 0.03);
+  roundRectPath(ctx, x, y, w, h, radius);
+  ctx.stroke();
+  drawContainImage(ctx, img, x + pad, y + pad, w - pad * 2, h - pad * 2);
+}
+
 function drawContainImage(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement | undefined,
@@ -220,9 +247,10 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
     onProgress,
   } = options;
 
-  const isVertical = aspectMode === "9:16";
-  const W = isVertical ? 720 : 1280;
-  const H = isVertical ? 1280 : 720;
+  void aspectMode;
+  const isVertical = false;
+  const W = 1280;
+  const H = 720;
 
   onProgress({ phase: "assets", label: "Menyiapkan aset visual & peta...", pct: 4 });
 
@@ -318,7 +346,7 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
   const sceneDurations: number[] = [];
   let voicedScenes = 0;
   let quotaHit = false;
-  const playbackRate = 1.04;
+  const playbackRate = getPlaybackRateForMode(durationMode);
 
   const voiceLabel = voiceId === "Charon" ? "Pria Bariton Teater" : "Pria Gema Teater";
   for (let i = 0; i < scenes.length; i++) {
@@ -356,7 +384,7 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
       buf = null;
     }
     decodedBuffers.push(buf);
-    sceneDurations.push(buf ? Math.max(2.2, buf.duration / playbackRate) : sc.durationSec);
+    sceneDurations.push(buf ? Math.max(2.2, buf.duration / playbackRate) : estimateLocalSpeechDuration(text, voiceId, durationMode));
   }
 
   // Re-resume AudioContext after async asset/audio fetches so currentTime never stalls in strict iframes
@@ -371,10 +399,9 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
   keepAliveGain.connect(dest);
   keepAliveOsc.start(audioCtx.currentTime);
 
-  // Schedule all voice buffers separated by the exact natural sentence-to-sentence pause
-  // (INTER_SCENE_PAUSE_SEC = 0.51s) measured from the narrator's own recordings.
-  // Visual crossfade (0.45s) runs inside each breath so picture settles right as speech begins.
-  const OUTRO_TAIL_SEC = INTER_SCENE_PAUSE_SEC;
+  // Schedule all voice buffers seamlessly back-to-back (0s dead gap) for both 6m and 3m modes.
+  // Visual dissolve starts slightly before each scene boundary so incoming frame lands cleanly on the first syllable.
+  const OUTRO_TAIL_SEC = 0.25;
   const speechTotalSec = sceneDurations.reduce((a, b) => a + b, 0);
   const gapsTotalSec = Math.max(0, scenes.length - 1) * INTER_SCENE_PAUSE_SEC;
   const contentDurationSec = speechTotalSec + gapsTotalSec;
@@ -387,13 +414,21 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
   for (let i = 0; i < scenes.length; i++) {
     const speechStartRel = audioCursor - startAudioAt;
     sceneStartTimes.push(speechStartRel);
-    sceneVisualStarts.push(i === 0 ? 0 : Math.max(0, speechStartRel - INTER_SCENE_PAUSE_SEC));
+    sceneVisualStarts.push(i === 0 ? 0 : Math.max(0, speechStartRel - SCENE_TRANSITION_SEC * 0.45));
     const buf = decodedBuffers[i];
     if (buf) {
       const src = audioCtx.createBufferSource();
       src.buffer = buf;
       src.playbackRate.value = playbackRate;
-      src.connect(voiceInput);
+      // Gentle micro-envelope preserves natural intonation & prevents splice pops between clips
+      const clipGain = audioCtx.createGain();
+      const clipDur = Math.max(0.08, buf.duration / playbackRate);
+      clipGain.gain.setValueAtTime(0.0001, audioCursor);
+      clipGain.gain.linearRampToValueAtTime(1.0, audioCursor + 0.01);
+      clipGain.gain.setValueAtTime(1.0, audioCursor + Math.max(0.02, clipDur - 0.025));
+      clipGain.gain.linearRampToValueAtTime(0.0001, audioCursor + clipDur);
+      src.connect(clipGain);
+      clipGain.connect(voiceInput);
       src.start(audioCursor);
     }
     audioCursor += sceneDurations[i];
@@ -409,8 +444,8 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
       [98.0, 146.83, 196.0, 246.94],
       [110.0, 164.81, 220.0, 277.18],
     ];
-    musicMaster.gain.setValueAtTime(0.032, startAudioAt);
-    musicMaster.gain.setValueAtTime(0.032, startAudioAt + Math.max(0.1, contentDurationSec - 0.5));
+    musicMaster.gain.setValueAtTime(0.028, startAudioAt);
+    musicMaster.gain.setValueAtTime(0.028, startAudioAt + Math.max(0.1, contentDurationSec - 0.25));
     musicMaster.gain.linearRampToValueAtTime(0.0001, startAudioAt + totalDurationSec);
     let t = startAudioAt;
     let step = 0;
@@ -479,7 +514,7 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
   prevCanvas.width = W;
   prevCanvas.height = H;
   const prevCtx = prevCanvas.getContext("2d");
-  const CROSSFADE_SEC = 0.45;
+  const CROSSFADE_SEC = SCENE_TRANSITION_SEC;
 
   const chunks: BlobPart[] = [];
   recorder.ondataavailable = (ev) => {
@@ -565,31 +600,31 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
     }
     ctx.globalAlpha = 1;
 
-    // Top masthead
-    const padX = isVertical ? 28 : 44;
-    const headerH = isVertical ? 60 : 54;
-    drawContainImage(ctx, images.get(ASSETS.lambangKota), padX, 16, 26, 26);
-    ctx.font = `600 ${isVertical ? 14 : 15}px "Plus Jakarta Sans", system-ui, sans-serif`;
-    ctx.fillStyle = "rgba(245,243,238,0.88)";
+    // Top masthead (roadside TV high-visibility Logo Kota Banjar & bold header)
+    const padX = isVertical ? 28 : 40;
+    const headerH = isVertical ? 64 : 62;
+    drawCrestBadge(ctx, images.get(ASSETS.lambangKota), padX, 8, 42, 48, 9, 4);
+    ctx.font = `700 ${isVertical ? 16 : 19}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.fillStyle = "#ffffff";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText("Kaleidoskop Capaian Kinerja Kota Banjar 2026", padX + 36, 29);
+    ctx.fillText("Kaleidoskop Capaian Kinerja Kota Banjar 2026", padX + 56, 32, W * 0.56);
 
     ctx.textAlign = "right";
-    ctx.font = `600 ${isVertical ? 12.5 : 13.5}px "DM Sans", sans-serif`;
-    ctx.fillStyle = "#f0c869";
+    ctx.font = `700 ${isVertical ? 14 : 16.5}px "DM Sans", sans-serif`;
+    ctx.fillStyle = "#f4cf72";
     ctx.fillText(
       isVertical ? sc.title : `${sc.title} · 31 Des 2026`,
       W - padX,
-      29,
-      isVertical ? 260 : 420
+      32,
+      isVertical ? 260 : 440
     );
     // Reset textAlign immediately after right-aligned masthead so downstream scenes never inherit "right"
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
 
-    const bodyTop = headerH + 8;
-    const subReserve = includeSubtitles ? (isVertical ? 116 : 96) : 28;
+    const bodyTop = headerH + 6;
+    const subReserve = includeSubtitles ? (isVertical ? 124 : 108) : 24;
     const bodyH = H - bodyTop - subReserve;
     const bodyW = W - padX * 2;
     const kbZoom = 1.0 + progress * 0.08;
@@ -609,81 +644,115 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
 
       const titleRect: PointerRect = isVertical
         ? { x: padX + 20, y: bodyTop + 34, w: bodyW - 40, h: 250, align: "corner" }
-        : { x: padX + 42, y: bodyTop + 95, w: bodyW * 0.56, h: 300, align: "corner" };
+        : { x: padX + 38, y: bodyTop + 62, w: bodyW * 0.54, h: 360, align: "corner" };
       targets.set("title", titleRect);
 
-      drawContainImage(ctx, images.get(ASSETS.lambangKota), titleRect.x, titleRect.y, 44, 44);
+      drawCrestBadge(ctx, images.get(ASSETS.lambangKota), titleRect.x, titleRect.y, 68, 78, 13, 7);
       ctx.textAlign = "left";
-      ctx.font = `600 14px "DM Sans", sans-serif`;
-      ctx.fillStyle = "#f0c869";
-      ctx.fillText("Pemerintah Kota Banjar · Provinsi Jawa Barat", titleRect.x + 56, titleRect.y + 22);
+      ctx.font = `700 18.5px "DM Sans", sans-serif`;
+      ctx.fillStyle = "#f6d57a";
+      ctx.fillText("Pemerintah Kota Banjar", titleRect.x + 84, titleRect.y + 28);
+      ctx.font = `600 16px "DM Sans", sans-serif`;
+      ctx.fillStyle = "#e4e0d5";
+      ctx.fillText("Provinsi Jawa Barat", titleRect.x + 84, titleRect.y + 52);
 
-      ctx.font = `800 ${isVertical ? 44 : 58}px "Plus Jakarta Sans", sans-serif`;
+      ctx.font = `800 ${isVertical ? 46 : 64}px "Plus Jakarta Sans", sans-serif`;
       ctx.fillStyle = "#ffffff";
-      ctx.fillText("Banjar Berdaya", titleRect.x, titleRect.y + 92);
-      ctx.fillStyle = "#f2cf78";
-      ctx.fillText("Bangun Masagi", titleRect.x, titleRect.y + (isVertical ? 142 : 158));
+      ctx.fillText("Banjar Berdaya", titleRect.x, titleRect.y + 132);
+      ctx.fillStyle = "#f4cf72";
+      ctx.fillText("Bangun Masagi", titleRect.x, titleRect.y + (isVertical ? 186 : 202));
 
-      ctx.font = `400 ${isVertical ? 17 : 18}px "DM Sans", sans-serif`;
-      ctx.fillStyle = "rgba(228,224,213,0.92)";
+      ctx.font = `500 ${isVertical ? 19 : 21}px "DM Sans", sans-serif`;
+      ctx.fillStyle = "#f1ede2";
       const subLines = wrapText(
         ctx,
         "Kaleidoskop capaian kinerja enam pilar pembangunan per 31 Desember 2026.",
         titleRect.w
       );
       subLines.forEach((ln, idx) =>
-        ctx.fillText(ln, titleRect.x, titleRect.y + (isVertical ? 196 : 218) + idx * 24)
+        ctx.fillText(ln, titleRect.x, titleRect.y + (isVertical ? 236 : 262) + idx * 28)
       );
+
+      // Bold KPI strip matching live CinemaStage
+      ctx.strokeStyle = "rgba(245,243,238,0.24)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(titleRect.x, titleRect.y + 332);
+      ctx.lineTo(titleRect.x + Math.min(titleRect.w, 500), titleRect.y + 332);
+      ctx.stroke();
+      ctx.font = `800 24px "JetBrains Mono", monospace`;
+      ctx.fillStyle = "#f4cf72";
+      ctx.fillText("99,02%", titleRect.x, titleRect.y + 362);
+      ctx.font = `600 15px "DM Sans", sans-serif`;
+      ctx.fillStyle = "#e4e0d5";
+      ctx.fillText("Efektivitas", titleRect.x + 106, titleRect.y + 362);
+      ctx.font = `800 24px "JetBrains Mono", monospace`;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText("Rp 82,90 M", titleRect.x + 220, titleRect.y + 362);
+      ctx.font = `600 15px "DM Sans", sans-serif`;
+      ctx.fillStyle = "#e4e0d5";
+      ctx.fillText("Realisasi", titleRect.x + 382, titleRect.y + 362);
 
       const leadRect: PointerRect = isVertical
-        ? { x: padX + 30, y: bodyTop + bodyH - 460, w: bodyW - 60, h: 440, align: "top" }
-        : { x: padX + bodyW * 0.56, y: bodyTop + 30, w: bodyW * 0.42, h: bodyH - 34, align: "top" };
+        ? { x: padX + 20, y: bodyTop + bodyH - 460, w: bodyW - 40, h: 440, align: "top" }
+        : { x: padX + bodyW * 0.56, y: bodyTop + 18, w: bodyW * 0.43, h: bodyH - 22, align: "top" };
       targets.set("leaders", leadRect);
 
-      drawContainImage(
-        ctx,
-        images.get(ASSETS.walikota),
-        leadRect.x,
-        leadRect.y,
-        leadRect.w * 0.62,
-        leadRect.h - 32,
-        { bottomAlign: true }
-      );
+      // Equalized side-by-side heights — draw Wakil first so Wali Kota (left) stands clearly in front
+      const figH = leadRect.h - 46;
+      const halfW = leadRect.w * 0.54;
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.65)";
+      ctx.shadowBlur = 16;
       drawContainImage(
         ctx,
         images.get(ASSETS.wakilWalikota),
-        leadRect.x + leadRect.w * 0.36,
-        leadRect.y + 18,
-        leadRect.w * 0.64,
-        leadRect.h - 50,
+        leadRect.x + leadRect.w - halfW - 4,
+        leadRect.y - Math.round(figH * 0.016),
+        halfW,
+        Math.round(figH * 1.016),
         { bottomAlign: true }
       );
-      ctx.fillStyle = "rgba(8,8,10,0.88)";
-      roundRectPath(ctx, leadRect.x + 12, leadRect.y + leadRect.h - 34, leadRect.w - 24, 28, 6);
+      ctx.restore();
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.82)";
+      ctx.shadowBlur = 22;
+      drawContainImage(
+        ctx,
+        images.get(ASSETS.walikota),
+        leadRect.x + 12,
+        leadRect.y - 6,
+        halfW * 1.02,
+        figH + 6,
+        { bottomAlign: true }
+      );
+      ctx.restore();
+      ctx.fillStyle = "rgba(8,8,10,0.92)";
+      roundRectPath(ctx, leadRect.x + 6, leadRect.y + leadRect.h - 40, leadRect.w - 12, 36, 8);
       ctx.fill();
-      ctx.strokeStyle = activeTarget === "leaders" ? "#f0c869" : "rgba(212,166,74,0.4)";
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = activeTarget === "leaders" ? "#f0c869" : "rgba(212,166,74,0.55)";
+      ctx.lineWidth = 1.8;
       ctx.stroke();
       ctx.textAlign = "center";
-      ctx.font = `600 ${isVertical ? 11.5 : 11}px "DM Sans", sans-serif`;
-      ctx.fillStyle = "#f5f3ee";
+      ctx.font = `700 ${isVertical ? 13 : 13.5}px "DM Sans", sans-serif`;
+      ctx.fillStyle = "#f8e1a6";
       ctx.fillText(
         "Wali Kota Ir. H. Sudarsono & Wakil Wali Kota Dr. H. Supriana, M.Pd.",
         leadRect.x + leadRect.w / 2,
-        leadRect.y + leadRect.h - 20,
-        leadRect.w - 32
+        leadRect.y + leadRect.h - 22,
+        leadRect.w - 24
       );
     }
 
     // SCENE 02: DUAL ANIMATED MAP
     else if (sc.kind === "map-overview") {
       ctx.textAlign = "left";
-      ctx.font = `600 13px "DM Sans", sans-serif`;
+      ctx.font = `700 15.5px "DM Sans", sans-serif`;
       ctx.fillStyle = "#ff6fa4";
       ctx.fillText("Posisi Geografis · Provinsi Jawa Barat", padX, bodyTop + 14);
-      ctx.font = `800 ${isVertical ? 28 : 34}px "Plus Jakarta Sans", sans-serif`;
+      ctx.font = `800 ${isVertical ? 30 : 38}px "Plus Jakarta Sans", sans-serif`;
       ctx.fillStyle = "#ffffff";
-      ctx.fillText("Kota Banjar, Bagian dari Jawa Barat", padX, bodyTop + 44);
+      ctx.fillText("Kota Banjar, Bagian dari Jawa Barat", padX, bodyTop + 46);
 
       const mTop = bodyTop + 72;
       const mH = bodyH - 102;
@@ -724,9 +793,9 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
       ctx.fill();
 
       ctx.textAlign = "left";
-      ctx.font = `600 13px "DM Sans", sans-serif`;
-      ctx.fillStyle = "#f5f3ee";
-      ctx.fillText("1. Peta Provinsi Jawa Barat", jBox.x + 14, jBox.y + 20);
+      ctx.font = `700 15.5px "DM Sans", sans-serif`;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText("1. Peta Provinsi Jawa Barat", jBox.x + 14, jBox.y + 22);
 
       // Banjar card
       ctx.fillStyle = "rgba(18,17,14,0.95)";
@@ -764,9 +833,9 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
         }
         ctx.fillStyle = act ? "#09090d" : "rgba(9,9,13,0.82)";
         const label = d.name.replace("Kec. ", "");
-        ctx.font = `700 ${act ? 12 : 11}px "DM Sans", sans-serif`;
-        const tw = ctx.measureText(label).width + 16;
-        roundRectPath(ctx, px - tw / 2, py - 11, tw, 22, 11);
+        ctx.font = `800 ${act ? 14 : 13}px "DM Sans", sans-serif`;
+        const tw = ctx.measureText(label).width + 20;
+        roundRectPath(ctx, px - tw / 2, py - 13, tw, 26, 13);
         ctx.fill();
         ctx.strokeStyle = act ? d.color : "rgba(255,255,255,0.45)";
         ctx.lineWidth = act ? 2 : 1;
@@ -783,12 +852,12 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
         alpha: 0.14,
       });
       ctx.textAlign = "left";
-      ctx.font = `600 13px "DM Sans", sans-serif`;
+      ctx.font = `700 16px "DM Sans", sans-serif`;
       ctx.fillStyle = "#f0c869";
       ctx.fillText("Perbandingan Tahunan · 2025 ke 2026", padX, bodyTop + 18);
-      ctx.font = `800 ${isVertical ? 28 : 34}px "Plus Jakarta Sans", sans-serif`;
+      ctx.font = `800 ${isVertical ? 30 : 38}px "Plus Jakarta Sans", sans-serif`;
       ctx.fillStyle = "#ffffff";
-      ctx.fillText("Indikator Makro Kota Banjar", padX, bodyTop + 50);
+      ctx.fillText("Indikator Makro Kota Banjar", padX, bodyTop + 52);
 
       const cols = isVertical ? 2 : 4;
       const rows = isVertical ? 2 : 1;
@@ -813,10 +882,10 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
         ctx.stroke();
 
         ctx.textAlign = "left";
-        ctx.font = `600 14px "DM Sans", sans-serif`;
-        ctx.fillStyle = "#c7c3b8";
-        const lblLines = wrapText(ctx, m.shortLabel, cardW - 32);
-        lblLines.slice(0, 2).forEach((ln, idx) => ctx.fillText(ln, cx + 16, cy + 26 + idx * 17));
+        ctx.font = `700 16.5px "DM Sans", sans-serif`;
+        ctx.fillStyle = "#f1ede2";
+        const lblLines = wrapText(ctx, m.shortLabel, cardW - 30);
+        lblLines.slice(0, 2).forEach((ln, idx) => ctx.fillText(ln, cx + 15, cy + 26 + idx * 20));
 
         const mCue = cues.find((c) => c.targetKey === m.id);
         const mStart = mCue?.startRatio ?? 0;
@@ -829,16 +898,16 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
               ? 0
               : easeOutCubic(Math.min(1, (progress - mStart) / (mSpan * 0.65)));
         const val = m.value2025 + (m.value2026 - m.value2025) * localT;
-        ctx.font = `800 34px "JetBrains Mono", monospace`;
+        ctx.font = `800 40px "JetBrains Mono", monospace`;
         ctx.fillStyle = act ? "#f2cf78" : "#ffffff";
         ctx.fillText(
           val.toFixed(2).replace(".", ",") + (m.unit === "%" ? "%" : ""),
-          cx + 16,
-          cy + 88
+          cx + 15,
+          cy + 94
         );
-        ctx.font = `600 13px "JetBrains Mono", monospace`;
+        ctx.font = `700 15.5px "JetBrains Mono", monospace`;
         ctx.fillStyle = m.accentHex;
-        ctx.fillText(m.deltaLabel, cx + 16, cy + 118);
+        ctx.fillText(m.deltaLabel, cx + 15, cy + 128);
 
         // 2025 vs 2026 bars
         const bAreaY = cy + cardH - 44;
@@ -859,23 +928,23 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
         ctx.fillRect(cx + 38 + bw, bAreaY - h26, bw, h26);
 
         ctx.textAlign = "center";
-        ctx.font = `500 12px "JetBrains Mono", monospace`;
-        ctx.fillStyle = "#a6a39a";
-        ctx.fillText("2025", cx + 22 + bw / 2, bAreaY + 18);
+        ctx.font = `700 14.5px "JetBrains Mono", monospace`;
+        ctx.fillStyle = "#d4d0c5";
+        ctx.fillText("2025", cx + 22 + bw / 2, bAreaY + 20);
         ctx.fillStyle = act ? "#f2cf78" : "#ffffff";
-        ctx.fillText("2026", cx + 38 + bw * 1.5, bAreaY + 18);
+        ctx.fillText("2026", cx + 38 + bw * 1.5, bAreaY + 20);
       });
     }
 
     // SCENE 04: 6 PILLARS GRID
     else if (sc.kind === "pillars-grid") {
       ctx.textAlign = "left";
-      ctx.font = `600 13px "DM Sans", sans-serif`;
+      ctx.font = `700 16px "DM Sans", sans-serif`;
       ctx.fillStyle = "#f0c869";
       ctx.fillText("Arsitektur Program Prioritas Kota Banjar", padX, bodyTop + 18);
-      ctx.font = `800 ${isVertical ? 28 : 34}px "Plus Jakarta Sans", sans-serif`;
+      ctx.font = `800 ${isVertical ? 30 : 38}px "Plus Jakarta Sans", sans-serif`;
       ctx.fillStyle = "#ffffff";
-      ctx.fillText("Enam Pilar Program Berdaya", padX, bodyTop + 50);
+      ctx.fillText("Enam Pilar Program Berdaya", padX, bodyTop + 52);
 
       const cols = isVertical ? 2 : 3;
       const rows = Math.ceil(6 / cols);
@@ -898,22 +967,22 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
         ctx.stroke();
 
         ctx.textAlign = "left";
-        ctx.font = `600 12px "JetBrains Mono", monospace`;
+        ctx.font = `700 15px "JetBrains Mono", monospace`;
         ctx.fillStyle = p.accentHex;
-        ctx.fillText(`Program ${p.number}`, cx + 16, cy + 26);
+        ctx.fillText(`Program ${p.number}`, cx + 18, cy + 28);
 
         ctx.textAlign = "right";
-        ctx.fillStyle = "#f5f3ee";
-        ctx.fillText(`${p.kinerjaFinal.toFixed(2).replace(".", ",")}%`, cx + cardW - 16, cy + 26);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(`${p.kinerjaFinal.toFixed(2).replace(".", ",")}%`, cx + cardW - 18, cy + 28);
 
         ctx.textAlign = "left";
-        ctx.font = `800 22px "Plus Jakarta Sans", sans-serif`;
+        ctx.font = `800 26px "Plus Jakarta Sans", sans-serif`;
         ctx.fillStyle = "#ffffff";
-        ctx.fillText(p.name, cx + 16, cy + 62);
+        ctx.fillText(p.name, cx + 18, cy + 68);
 
-        ctx.font = `400 13px "DM Sans", sans-serif`;
-        ctx.fillStyle = "#a6a39a";
-        ctx.fillText(p.tagline, cx + 16, cy + 92);
+        ctx.font = `500 15.5px "DM Sans", sans-serif`;
+        ctx.fillStyle = "#e4e0d5";
+        ctx.fillText(p.tagline, cx + 18, cy + 102, cardW - 36);
 
         const barY = cy + cardH - 38;
         ctx.fillStyle = "rgba(245,243,238,0.12)";
@@ -930,9 +999,9 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
         );
         ctx.fill();
 
-        ctx.font = `600 12px "JetBrains Mono", monospace`;
-        ctx.fillStyle = "#c7c3b8";
-        ctx.fillText(p.anggaranFinalShort, cx + 16, cy + cardH - 14);
+        ctx.font = `700 15.5px "JetBrains Mono", monospace`;
+        ctx.fillStyle = "#f5f3ee";
+        ctx.fillText(p.anggaranFinalShort, cx + 18, cy + cardH - 16);
       });
     }
 
@@ -1089,13 +1158,13 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
       ctx.textAlign = "center";
       ctx.shadowColor = isFinalLit ? "rgba(255,224,122,0.85)" : "rgba(212,166,74,0.35)";
       ctx.shadowBlur = isFinalLit ? 20 : 8;
-      ctx.font = `800 ${isVertical ? 42 : 48}px "JetBrains Mono", monospace`;
+      ctx.font = `800 ${isVertical ? 46 : 52}px "JetBrains Mono", monospace`;
       ctx.fillStyle = isFinalLit ? "#fff4c2" : "#f2cf78";
-      ctx.fillText(`${gaugeVal.toFixed(2).replace(".", ",")}%`, gCx, gCy - 6);
+      ctx.fillText(`${gaugeVal.toFixed(2).replace(".", ",")}%`, gCx, gCy - 8);
       ctx.restore();
       ctx.textAlign = "center";
-      ctx.font = `600 13px "DM Sans", sans-serif`;
-      ctx.fillStyle = isFinalLit ? "#fff4c8" : "#e4e0d5";
+      ctx.font = `700 16px "DM Sans", sans-serif`;
+      ctx.fillStyle = isFinalLit ? "#fff4c8" : "#f1ede2";
       ctx.fillText(
         progress < novStart
           ? "Basis Tahun 2025"
@@ -1105,21 +1174,21 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
         gCx,
         gCy + 34
       );
-      ctx.font = `400 11px "DM Sans", sans-serif`;
-      ctx.fillStyle = "#c7c3b8";
-      ctx.fillText("Rata-rata 6 Pilar Berdaya", gCx, gCy + 52);
+      ctx.font = `600 15.5px "DM Sans", sans-serif`;
+      ctx.fillStyle = "#f1ede2";
+      ctx.fillText("Rata-rata 6 Pilar Berdaya", gCx, gCy + 58);
 
       const rx = isVertical ? padX : padX + bodyW * 0.44;
       const rw = isVertical ? bodyW : bodyW * 0.54;
       const ry = isVertical ? bodyTop + 340 : bodyTop + bodyH * 0.22;
 
       ctx.textAlign = "left";
-      ctx.font = `600 13px "DM Sans", sans-serif`;
+      ctx.font = `700 16px "DM Sans", sans-serif`;
       ctx.fillStyle = "#f0c869";
       ctx.fillText("Rekonsiliasi Resmi · Per 31 Desember 2026", rx, ry);
-      ctx.font = `800 ${isVertical ? 28 : 34}px "Plus Jakarta Sans", sans-serif`;
+      ctx.font = `800 ${isVertical ? 30 : 38}px "Plus Jakarta Sans", sans-serif`;
       ctx.fillStyle = "#ffffff";
-      ctx.fillText("Realisasi Anggaran 6 Pilar", rx, ry + 34);
+      ctx.fillText("Realisasi Anggaran 6 Pilar", rx, ry + 36);
 
       ctx.fillStyle = "rgba(24,22,18,0.94)";
       roundRectPath(ctx, rx, ry + 60, rw, 130, 12);
@@ -1128,9 +1197,9 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      ctx.font = `800 ${isVertical ? 30 : 38}px "JetBrains Mono", monospace`;
-      ctx.fillStyle = "#f2cf78";
-      ctx.fillText(formatRupiahFull(rpVal), rx + 20, ry + 110);
+      ctx.font = `800 ${isVertical ? 34 : 42}px "JetBrains Mono", monospace`;
+      ctx.fillStyle = "#f4cf72";
+      ctx.fillText(formatRupiahFull(rpVal), rx + 20, ry + 110, rw - 40);
 
       const barW = rw - 40;
       ctx.fillStyle = "rgba(245,243,238,0.12)";
@@ -1166,15 +1235,15 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
         ctx.strokeStyle = activeTarget === c.k ? c.col : "rgba(245,243,238,0.14)";
         ctx.lineWidth = activeTarget === c.k ? 2.5 : 1;
         ctx.stroke();
-        ctx.font = `500 12px "DM Sans", sans-serif`;
-        ctx.fillStyle = "#a6a39a";
-        ctx.fillText(c.t, c.r.x + 14, c.r.y + 24);
-        ctx.font = `700 22px "JetBrains Mono", monospace`;
-        ctx.fillStyle = c.col;
-        ctx.fillText(c.v, c.r.x + 14, c.r.y + 52);
-        ctx.font = `500 12px "JetBrains Mono", monospace`;
+        ctx.font = `600 14.5px "DM Sans", sans-serif`;
         ctx.fillStyle = "#e4e0d5";
-        ctx.fillText(c.s, c.r.x + 14, c.r.y + 74);
+        ctx.fillText(c.t, c.r.x + 14, c.r.y + 22);
+        ctx.font = `800 26px "JetBrains Mono", monospace`;
+        ctx.fillStyle = c.col;
+        ctx.fillText(c.v, c.r.x + 14, c.r.y + 51);
+        ctx.font = `700 14.5px "JetBrains Mono", monospace`;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(c.s, c.r.x + 14, c.r.y + 76);
       });
     }
 
@@ -1183,12 +1252,12 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
       const pillar = getPillarById(sc.pillarId);
       if (pillar) {
         const photoRect: PointerRect = isVertical
-          ? { x: padX, y: bodyTop, w: bodyW, h: bodyH * 0.34, align: "corner" }
-          : { x: padX, y: bodyTop, w: bodyW * 0.41, h: bodyH, align: "corner" };
+          ? { x: padX, y: bodyTop, w: bodyW, h: bodyH * 0.36, align: "corner" }
+          : { x: padX, y: bodyTop, w: bodyW * 0.46, h: bodyH, align: "corner" };
         targets.set("intervensi", photoRect);
 
-        const dockH = isVertical ? 96 : 148;
-        const imgBoxH = Math.max(120, photoRect.h - dockH);
+        const dockH = isVertical ? 108 : 186;
+        const imgBoxH = Math.max(140, photoRect.h - dockH);
 
         // Card background + clip
         ctx.save();
@@ -1205,37 +1274,27 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
         ctx.clip();
         ctx.fillStyle = "#09090d";
         ctx.fillRect(photoRect.x, photoRect.y, photoRect.w, imgBoxH);
-        // Subtle blurred ambient fill behind photo
+        // Expanded full-bleed cover crop (slight gentle edge crop, top-biased for face safety, zero bars)
         if (pImg && pImg.complete && pImg.naturalWidth > 0) {
-          ctx.save();
-          ctx.filter = "blur(18px)";
-          ctx.globalAlpha = 0.35;
-          drawCoverImage(ctx, pImg, photoRect.x - 16, photoRect.y - 16, photoRect.w + 32, imgBoxH + 32);
-          ctx.restore();
-
-          if (pillar.photoCropRightPct) {
-            // Crop right-edge arrow cleanly while keeping leaders & residents centered
-            const keepRatio = (100 - pillar.photoCropRightPct) / 100;
-            const sw = pImg.naturalWidth * keepRatio;
-            const sh = pImg.naturalHeight;
-            const srcRatio = sw / sh;
-            const boxRatio = photoRect.w / imgBoxH;
-            let dw = photoRect.w;
-            let dh = imgBoxH;
-            if (srcRatio > boxRatio) {
-              dw = photoRect.w;
-              dh = dw / srcRatio;
-            } else {
-              dh = imgBoxH;
-              dw = dh * srcRatio;
-            }
-            const dx = photoRect.x + (photoRect.w - dw) / 2;
-            const dy = photoRect.y + (imgBoxH - dh) / 2;
-            ctx.drawImage(pImg, 0, 0, sw, sh, dx, dy, dw, dh);
+          const keepRatio = pillar.photoCropRightPct
+            ? (100 - pillar.photoCropRightPct) / 100
+            : 1;
+          const sw = pImg.naturalWidth * keepRatio;
+          const sh = pImg.naturalHeight;
+          const srcRatio = sw / sh;
+          const boxRatio = photoRect.w / imgBoxH;
+          let dw = photoRect.w;
+          let dh = imgBoxH;
+          if (srcRatio > boxRatio) {
+            dh = imgBoxH;
+            dw = dh * srcRatio;
           } else {
-            // Uncropped full-width/height framing for wide group & banner photos
-            drawContainImage(ctx, pImg, photoRect.x, photoRect.y, photoRect.w, imgBoxH);
+            dw = photoRect.w;
+            dh = dw / srcRatio;
           }
+          const dx = photoRect.x + (photoRect.w - dw) / 2;
+          const dy = photoRect.y + (imgBoxH - dh) * 0.22;
+          ctx.drawImage(pImg, 0, 0, sw, sh, dx, dy, dw, dh);
         }
         const pgFade = ctx.createLinearGradient(0, photoRect.y + imgBoxH - 36, 0, photoRect.y + imgBoxH);
         pgFade.addColorStop(0, "rgba(13,13,18,0)");
@@ -1265,7 +1324,7 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
           const bx = photoRect.x + 12;
           const by = dockY + 10;
           const bw = photoRect.w - 24;
-          const bh = 74;
+          const bh = 88;
           ctx.fillStyle = activeTarget === "intervensi" || activeAct ? "#13131c" : "#101016";
           roundRectPath(ctx, bx, by, bw, bh, 9);
           ctx.fill();
@@ -1277,30 +1336,30 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
           ctx.stroke();
 
           ctx.textAlign = "left";
-          ctx.font = `700 10.5px "JetBrains Mono", monospace`;
+          ctx.font = `800 14px "JetBrains Mono", monospace`;
           ctx.fillStyle = pillar.accentHex;
           ctx.fillText(
-            activeAct ? `POIN ${activeAct.no} DISOROT` : "INTERVENSI BERDAYA",
-            bx + 11,
-            by + 18
+            activeAct ? `POIN ${activeAct.no} DISOROT` : `INTERVENSI ${pillar.name.toUpperCase()}`,
+            bx + 12,
+            by + 20
           );
           if (activeAct) {
             ctx.textAlign = "right";
-            ctx.font = `600 11px "JetBrains Mono", monospace`;
-            ctx.fillStyle = "#f2cf78";
-            ctx.fillText(activeAct.budgetFormatted, bx + bw - 11, by + 18);
+            ctx.font = `700 14px "JetBrains Mono", monospace`;
+            ctx.fillStyle = "#f4cf72";
+            ctx.fillText(activeAct.budgetFormatted, bx + bw - 12, by + 20);
           }
 
           ctx.textAlign = "left";
-          ctx.font = `700 13.5px "Plus Jakarta Sans", sans-serif`;
+          ctx.font = `800 18px "Plus Jakarta Sans", sans-serif`;
           ctx.fillStyle = "#ffffff";
           const spotTitle = activeAct ? activeAct.title : pillar.tagline;
-          const spotLine = wrapText(ctx, spotTitle, bw - 22)[0] ?? spotTitle;
-          ctx.fillText(spotLine, bx + 11, by + 39);
+          const spotLine = wrapText(ctx, spotTitle, bw - 24)[0] ?? spotTitle;
+          ctx.fillText(spotLine, bx + 12, by + 46);
 
           if (activeAct) {
-            const barY = by + 56;
-            ctx.font = `500 10px "JetBrains Mono", monospace`;
+            const barY = by + 69;
+            ctx.font = `700 13.5px "JetBrains Mono", monospace`;
             const volStr = activeAct.volume;
             const volW = ctx.measureText(volStr).width;
             const trackW = Math.max(50, bw - 22 - volW - 10);
@@ -1318,27 +1377,27 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
             ctx.fillStyle = "#e4e0d5";
             ctx.fillText(volStr, bx + bw - 11, barY + 1);
           } else {
-            ctx.font = `500 10.5px "DM Sans", sans-serif`;
-            ctx.fillStyle = "#c7c3b8";
-            const tagLine = wrapText(ctx, pillar.focusTags.join(" · "), bw - 22)[0] ?? "";
-            ctx.fillText(tagLine, bx + 11, by + 58);
+            ctx.font = `600 14px "DM Sans", sans-serif`;
+            ctx.fillStyle = "#f1ede2";
+            const tagLine = wrapText(ctx, pillar.focusTags.join(" · "), bw - 24)[0] ?? "";
+            ctx.fillText(tagLine, bx + 12, by + 70);
           }
           captionTopY = by + bh + 18;
         }
 
         ctx.textAlign = "left";
-        ctx.font = `600 10.5px "JetBrains Mono", monospace`;
+        ctx.font = `700 14px "JetBrains Mono", monospace`;
         ctx.fillStyle = pillar.accentHex;
         ctx.fillText(
           `Pilar ${pillar.number} / 06 · ${pillar.opd.slice(0, 3).join(", ")}`,
           photoRect.x + 14,
-          captionTopY
+          captionTopY + 2
         );
-        ctx.font = `500 11.5px "DM Sans", sans-serif`;
-        ctx.fillStyle = "rgba(245,243,238,0.92)";
+        ctx.font = `600 15px "DM Sans", sans-serif`;
+        ctx.fillStyle = "#ffffff";
         const captionLines = wrapText(ctx, pillar.photoCaption, photoRect.w - 28).slice(0, 2);
         captionLines.forEach((cl, ci) => {
-          ctx.fillText(cl, photoRect.x + 14, captionTopY + 17 + ci * 15);
+          ctx.fillText(cl, photoRect.x + 14, captionTopY + 24 + ci * 19);
         });
         ctx.restore();
 
@@ -1355,7 +1414,7 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
 
-        ctx.font = `600 13px "DM Sans", sans-serif`;
+        ctx.font = `700 15.5px "DM Sans", sans-serif`;
         ctx.fillStyle = pillar.accentHex;
         ctx.fillText(
           `Program Berdaya 2026 · Serapan ${pillar.realisasiPersenFinal.toFixed(2).replace(".", ",")}%`,
@@ -1363,13 +1422,13 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
           ry + 12,
           rw
         );
-        ctx.font = `800 ${isVertical ? 30 : 38}px "Plus Jakarta Sans", sans-serif`;
+        ctx.font = `800 ${isVertical ? 32 : 42}px "Plus Jakarta Sans", sans-serif`;
         ctx.fillStyle = "#ffffff";
-        ctx.fillText(pillar.name, rx, ry + 48, Math.max(120, rw - 150));
+        ctx.fillText(pillar.name, rx, ry + 48, Math.max(120, rw - 165));
 
         ctx.textAlign = "right";
-        ctx.font = `700 22px "JetBrains Mono", monospace`;
-        ctx.fillStyle = "#f2cf78";
+        ctx.font = `800 25px "JetBrains Mono", monospace`;
+        ctx.fillStyle = "#f4cf72";
         ctx.fillText(pillar.anggaranFinalShort, rx + rw, ry + 48);
 
         // KPI bar
@@ -1383,11 +1442,11 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
         ctx.stroke();
 
         ctx.textAlign = "left";
-        ctx.font = `500 13px "DM Sans", sans-serif`;
-        ctx.fillStyle = "#c7c3b8";
+        ctx.font = `700 15.5px "DM Sans", sans-serif`;
+        ctx.fillStyle = "#e4e0d5";
         ctx.fillText("Capaian Kinerja 31 Des 2026", kpiRect.x + 16, kpiRect.y + 24);
         ctx.textAlign = "right";
-        ctx.font = `800 24px "JetBrains Mono", monospace`;
+        ctx.font = `800 28px "JetBrains Mono", monospace`;
         ctx.fillStyle = pillar.accentHex;
         ctx.fillText(
           `${(pillar.kinerjaFinal * easeOutCubic(Math.min(1, progress * 1.65))).toFixed(2).replace(".", ",")}%`,
@@ -1417,8 +1476,8 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
           16
         );
         ctx.textAlign = "left";
-        ctx.font = `500 11px "JetBrains Mono", monospace`;
-        ctx.fillStyle = "#a6a39a";
+        ctx.font = `700 14.5px "JetBrains Mono", monospace`;
+        ctx.fillStyle = "#f1ede2";
         ctx.fillText(`Tepat: ${pillar.anggaranFinalFormatted}`, kpiRect.x + 16, kpiRect.y + 68);
         ctx.textAlign = "right";
         ctx.fillStyle = "#fb7185";
@@ -1450,36 +1509,36 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
           ctx.stroke();
 
           // Bold numbered badge pill (1..8)
-          const badgeSize = 20;
-          const bx = ax + 8;
-          const by = ay + 8;
-          ctx.fillStyle = spot ? pillar.accentHex : "rgba(245,243,238,0.14)";
+          const badgeSize = 24;
+          const bx = ax + 7;
+          const by = ay + 7;
+          ctx.fillStyle = spot ? pillar.accentHex : "rgba(245,243,238,0.22)";
           roundRectPath(ctx, bx, by, badgeSize, badgeSize, 5);
           ctx.fill();
           ctx.textAlign = "center";
-          ctx.font = `800 11px "JetBrains Mono", monospace`;
-          ctx.fillStyle = spot ? "#08080a" : "#f5f3ee";
-          ctx.fillText(String(act.no), bx + badgeSize / 2, by + 14);
+          ctx.font = `800 14px "JetBrains Mono", monospace`;
+          ctx.fillStyle = spot ? "#08080a" : "#ffffff";
+          ctx.fillText(String(act.no), bx + badgeSize / 2, by + badgeSize / 2 + 0.5);
 
-          // Wrapped crisp title next to badge (full 2-line wrap, zero truncation)
+          // Wrapped crisp title next to badge (larger bold roadside TV typography)
           ctx.textAlign = "left";
-          ctx.font = `600 11px "DM Sans", sans-serif`;
-          ctx.fillStyle = spot ? "#ffffff" : "#e4e0d5";
-          const titleLines = wrapText(ctx, act.title, aw - 44).slice(0, 2);
+          ctx.font = `700 14.5px "DM Sans", sans-serif`;
+          ctx.fillStyle = spot ? "#ffffff" : "#f5f3ee";
+          const titleLines = wrapText(ctx, act.title, aw - 45).slice(0, 2);
           titleLines.forEach((tl, ti) => {
-            ctx.fillText(tl, bx + badgeSize + 7, ay + 16 + ti * 13.5);
+            ctx.fillText(tl, bx + badgeSize + 6, ay + 16 + ti * 17);
           });
 
-          ctx.font = `500 9.8px "JetBrains Mono", monospace`;
+          ctx.font = `700 12.8px "JetBrains Mono", monospace`;
           ctx.textAlign = "right";
-          ctx.fillStyle = "#f5f3ee";
+          ctx.fillStyle = "#ffffff";
           const budgetW = ctx.measureText(act.budgetFormatted).width;
-          ctx.fillText(act.budgetFormatted, ax + aw - 10, ay + ah - 11);
+          ctx.fillText(act.budgetFormatted, ax + aw - 8, ay + ah - 11);
 
           ctx.textAlign = "left";
-          ctx.fillStyle = spot ? pillar.accentHex : "#a6a39a";
-          const maxVolW = Math.max(40, aw - 20 - budgetW - 10);
-          ctx.fillText(act.volume, ax + 10, ay + ah - 11, maxVolW);
+          ctx.fillStyle = spot ? pillar.accentHex : "#e4e0d5";
+          const maxVolW = Math.max(40, aw - 16 - budgetW - 8);
+          ctx.fillText(act.volume, ax + 8, ay + ah - 11, maxVolW);
         });
       }
     }
@@ -1493,50 +1552,50 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
       ctx.fillStyle = "rgba(8,8,10,0.74)";
       ctx.fillRect(padX, bodyTop, bodyW, bodyH);
 
-      drawContainImage(ctx, images.get(ASSETS.lambangKota), W / 2 - 74, bodyTop + 76, 62, 62);
-      drawContainImage(ctx, images.get(ASSETS.logoBerdaya), W / 2 + 8, bodyTop + 80, 110, 56);
+      drawCrestBadge(ctx, images.get(ASSETS.lambangKota), W / 2 - 120, bodyTop + 42, 82, 94, 15, 8);
+      drawContainImage(ctx, images.get(ASSETS.logoBerdaya), W / 2 - 18, bodyTop + 50, 154, 78);
 
-      const tagRect: PointerRect = { x: W / 2 - 260, y: bodyTop + 165, w: 520, h: 90, align: "top" };
+      const tagRect: PointerRect = { x: W / 2 - 290, y: bodyTop + 160, w: 580, h: 105, align: "top" };
       targets.set("tagline", tagRect);
       ctx.textAlign = "center";
-      ctx.font = `800 ${isVertical ? 38 : 54}px "Plus Jakarta Sans", sans-serif`;
+      ctx.font = `800 ${isVertical ? 40 : 60}px "Plus Jakarta Sans", sans-serif`;
       ctx.fillStyle = "#ffffff";
-      ctx.fillText("Banjar Berdaya,", W / 2, bodyTop + 206);
-      ctx.fillStyle = "#f2cf78";
-      ctx.fillText("Bangun Masagi", W / 2, bodyTop + 260);
+      ctx.fillText("Banjar Berdaya,", W / 2, bodyTop + 196);
+      ctx.fillStyle = "#f4cf72";
+      ctx.fillText("Bangun Masagi", W / 2, bodyTop + 256);
 
-      ctx.font = `400 17px "DM Sans", sans-serif`;
-      ctx.fillStyle = "#e4e0d5";
+      ctx.font = `500 20px "DM Sans", sans-serif`;
+      ctx.fillStyle = "#f1ede2";
       wrapText(
         ctx,
         "Sinergi Pemerintah dan Masyarakat Kota Banjar di Provinsi Jawa Barat untuk melanjutkan pemulihan dan pembangunan berkelanjutan.",
-        Math.min(720, bodyW - 60)
-      ).forEach((ln, idx) => ctx.fillText(ln, W / 2, bodyTop + 312 + idx * 24));
+        Math.min(820, bodyW - 60)
+      ).forEach((ln, idx) => ctx.fillText(ln, W / 2, bodyTop + 314 + idx * 27));
 
       const sumRect: PointerRect = {
-        x: Math.max(padX + 20, W / 2 - 340),
-        y: bodyTop + 382,
-        w: Math.min(bodyW - 40, 680),
-        h: 92,
+        x: Math.max(padX + 20, W / 2 - 390),
+        y: bodyTop + 388,
+        w: Math.min(bodyW - 40, 780),
+        h: 100,
         align: "center",
       };
       targets.set("summary", sumRect);
-      ctx.strokeStyle = activeTarget === "summary" ? "#f0c869" : "rgba(212,166,74,0.36)";
-      ctx.lineWidth = activeTarget === "summary" ? 2.5 : 1;
+      ctx.strokeStyle = activeTarget === "summary" ? "#f0c869" : "rgba(212,166,74,0.48)";
+      ctx.lineWidth = activeTarget === "summary" ? 3 : 1.5;
       ctx.strokeRect(sumRect.x, sumRect.y, sumRect.w, sumRect.h);
 
       [
-        { v: "99,02%", l: "Efektivitas Final", c: "#f2cf78" },
+        { v: "99,02%", l: "Efektivitas Final", c: "#f4cf72" },
         { v: "Rp 82,90 M", l: "Realisasi 6 Pilar", c: "#ffffff" },
         { v: "76,25", l: "IPM Kota Banjar", c: "#10b981" },
       ].forEach((s, idx) => {
         const sx = sumRect.x + (sumRect.w / 3) * (idx + 0.5);
-        ctx.font = `800 28px "JetBrains Mono", monospace`;
+        ctx.font = `800 34px "JetBrains Mono", monospace`;
         ctx.fillStyle = s.c;
-        ctx.fillText(s.v, sx, sumRect.y + 38);
-        ctx.font = `500 13px "DM Sans", sans-serif`;
-        ctx.fillStyle = "#a6a39a";
-        ctx.fillText(s.l, sx, sumRect.y + 68);
+        ctx.fillText(s.v, sx, sumRect.y + 40);
+        ctx.font = `600 16px "DM Sans", sans-serif`;
+        ctx.fillStyle = "#e4e0d5";
+        ctx.fillText(s.l, sx, sumRect.y + 74);
       });
     }
 
@@ -1599,9 +1658,14 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
       ctx.fillRect(0, H - subReserve - 20, W, subReserve + 20);
 
       const chunksSub = subtitlesPerScene[sIdx];
-      const activeChunk =
-        chunksSub.find((c) => progress >= c.startRatio && progress <= c.endRatio) ??
-        chunksSub[chunksSub.length - 1];
+      let activeChunk = chunksSub[0];
+      for (let i = 0; i < chunksSub.length; i++) {
+        if (progress >= chunksSub[i].startRatio) {
+          activeChunk = chunksSub[i];
+        } else {
+          break;
+        }
+      }
       if (activeChunk) {
         const span = Math.max(0.01, activeChunk.endRatio - activeChunk.startRatio);
         const lp = Math.max(0, Math.min(0.999, (progress - activeChunk.startRatio) / span));
@@ -1612,12 +1676,15 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
             break;
           }
         }
-        ctx.font = `600 ${isVertical ? 17 : 21}px "DM Sans", sans-serif`;
+        ctx.save();
+        ctx.font = `700 ${isVertical ? 20 : 26}px "DM Sans", sans-serif`;
         ctx.textAlign = "left";
+        ctx.shadowColor = "rgba(0,0,0,0.95)";
+        ctx.shadowBlur = 8;
         const fullText = activeChunk.words.join(" ");
-        const lines = wrapText(ctx, fullText, W - padX * 2 - 40).slice(0, isVertical ? 3 : 2);
-        const lineH = isVertical ? 23 : 28;
-        const baseY = H - (lines.length === 3 ? 68 : lines.length === 2 ? 56 : 40);
+        const lines = wrapText(ctx, fullText, W - padX * 2 - 28).slice(0, isVertical ? 3 : 2);
+        const lineH = isVertical ? 26 : 33;
+        const baseY = H - (lines.length === 3 ? 82 : lines.length === 2 ? 68 : 46);
         let wordCursor = 0;
         lines.forEach((ln, li) => {
           const lineWords = ln.split(/\s+/);
@@ -1627,15 +1694,16 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
           for (const w of lineWords) {
             ctx.fillStyle =
               wordCursor === activeWord
-                ? "#f8e1a6"
+                ? "#ffe799"
                 : wordCursor < activeWord
-                  ? "rgba(245,243,238,0.95)"
-                  : "rgba(245,243,238,0.58)";
+                  ? "#ffffff"
+                  : "rgba(245,243,238,0.68)";
             ctx.fillText(w, wx, wy);
             wx += ctx.measureText(w + " ").width;
             wordCursor++;
           }
         });
+        ctx.restore();
       }
     }
 
@@ -1651,7 +1719,8 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
     // Smooth dual-frame crossfade dissolve during chapter transitions (no abrupt cuts!)
     const fadeElapsed = elapsedSec - crossfadeStartSec;
     if (prevCtx && fadeElapsed >= 0 && fadeElapsed < CROSSFADE_SEC) {
-      const fadeAlpha = 1 - easeOutCubic(fadeElapsed / CROSSFADE_SEC);
+      const tFade = Math.max(0, Math.min(1, fadeElapsed / CROSSFADE_SEC));
+      const fadeAlpha = 1 - (tFade < 0.5 ? 2 * tFade * tFade : 1 - Math.pow(-2 * tFade + 2, 2) / 2);
       ctx.save();
       ctx.globalAlpha = fadeAlpha;
       ctx.drawImage(prevCanvas, 0, 0);
@@ -1673,7 +1742,6 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
   drawFrame(0);
   recorder.start(500);
   const wallStartMs = performance.now();
-  const baseAudioTime = audioCtx.currentTime;
 
   await new Promise<void>((resolve, reject) => {
     let rafId = 0;
@@ -1740,7 +1808,7 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
       const wallElapsed = Math.max(0, (performance.now() - wallStartMs) / 1000);
       // If AudioContext stays suspended in a restricted iframe, smoothly follow wall clock instead of freezing at 28%
       const audioStalled = audioCtx.state !== "running" || (wallElapsed > 0.8 && audioElapsed < 0.05);
-      const elapsed = audioStalled ? wallElapsed : Math.max(audioElapsed, Math.max(0, audioCtx.currentTime - baseAudioTime) - 0.04);
+      const elapsed = audioStalled ? wallElapsed : audioElapsed;
       drawFrame(Math.min(totalDurationSec, elapsed));
 
       const nowMs = performance.now();
@@ -1756,7 +1824,7 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
         const pctDone = Math.round(Math.min(1, elapsed / totalDurationSec) * 100);
         onProgress({
           phase: "recording",
-          label: `Merekam video utuh (${aspectMode}) — ${pctDone}% (${scenes[activeIdx].title})...`,
+          label: `Merekam video utuh (16:9) — ${pctDone}% (${scenes[activeIdx].title})...`,
           pct: 28 + Math.round(Math.min(1, elapsed / totalDurationSec) * 58),
           voiceCount: voicedScenes,
           totalScenes: scenes.length,
@@ -1794,7 +1862,7 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
     totalScenes: scenes.length,
   });
 
-  const targetMp4Name = `kaleidoskop-kota-banjar-2026-${durationMode}-${isVertical ? "9x16" : "16x9"}.mp4`;
+  const targetMp4Name = `kaleidoskop-kota-banjar-2026-${durationMode}-16x9.mp4`;
   try {
     const resp = await fetch("/api/convert-mp4", {
       method: "POST",
@@ -1830,7 +1898,7 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
     // fallback cleanly to direct WebM download
   }
 
-  const filename = `kaleidoskop-kota-banjar-2026-${durationMode}-${isVertical ? "9x16" : "16x9"}.webm`;
+  const filename = `kaleidoskop-kota-banjar-2026-${durationMode}-16x9.webm`;
   const downloadUrl = URL.createObjectURL(webmBlob);
   const sizeMb = (webmBlob.size / (1024 * 1024)).toFixed(1);
   triggerDownload(webmBlob, filename);

@@ -18,7 +18,29 @@ export interface AcousticPresetInfo {
 // (median 525ms / mean 535ms raw -> ~510ms at 1.04x playback rate).
 // Shared identically between live playback and exported video so scene transitions
 // breathe identically to normal sentence-to-sentence pauses.
-export const INTER_SCENE_PAUSE_SEC = 0.51;
+// Zero dead silence between scenes so narration flows seamlessly back-to-back;
+// visual transitions stay uniform across live preview and exported MP4 via SCENE_TRANSITION_SEC.
+export const INTER_SCENE_PAUSE_SEC = 0;
+export const SCENE_TRANSITION_SEC = 0.34;
+export const NARRATION_PLAYBACK_RATE = 1.04;
+export const NARRATION_PLAYBACK_RATE_3M = 1.14;
+
+export function getPlaybackRateForMode(mode: "6m" | "3m" = "6m"): number {
+  return mode === "3m" ? NARRATION_PLAYBACK_RATE_3M : NARRATION_PLAYBACK_RATE;
+}
+
+export function estimateLocalSpeechDuration(
+  text: string,
+  voiceId: MaleVoiceId = "Charon",
+  durationMode: "6m" | "3m" = "6m"
+): number {
+  const spoken = normalizeForSpeech(text);
+  if (!spoken) return 4;
+  const { total } = buildSpokenWeightMap(spoken);
+  const baseRate = getPlaybackRateForMode(durationMode);
+  const rate = voiceId === "Charon" ? baseRate : Math.max(0.95, baseRate - 0.06);
+  return Math.max(3, total / (14.2 * rate));
+}
 
 export interface MaleVoiceOption {
   id: MaleVoiceId;
@@ -42,9 +64,9 @@ export const MALE_VOICE_OPTIONS: MaleVoiceOption[] = [
 // Deep resonant adult male voice style direction strictly locked across the entire continuous video
 export const MALE_VOICE_STYLE: Record<MaleVoiceId, string> = {
   Fenrir:
-    "Deep resonant adult Indonesian male theatrical narrator. Rich low chest bass, warm dark hall resonance, broadcast-compressed authoritative tone, crisp medium-fast tempo, razor-clear on every number and item, no dragging pauses, exact same male voice every slide. Read verbatim.",
+    "Deep resonant adult Indonesian male theatrical narrator. Rich low chest bass, warm dark hall resonance, broadcast-compressed authoritative tone, crisp medium-fast tempo, razor-clear on every number and item, seamless continuous intonation with no trailing pauses, exact same male voice every slide. Read verbatim.",
   Charon:
-    "Deep warm baritone Indonesian male theatrical narrator. Focused broadcast-compressed authoritative tone, firm warm resonance, crisp medium-fast tempo, razor-clear on every number and item, no dragging pauses, exact same male baritone voice every slide. Read verbatim.",
+    "Deep warm baritone Indonesian male theatrical narrator. Focused broadcast-compressed authoritative tone, firm warm resonance, crisp medium-fast tempo, razor-clear on every number and item, seamless continuous intonation with no trailing pauses, exact same male baritone voice every slide. Read verbatim.",
 };
 
 export interface BroadcastDspParams {
@@ -270,8 +292,8 @@ export function trimAudioBufferSilence(
 
   if (!foundStart || !foundEnd || lastSample <= firstSample) return buffer;
 
-  const leadGuard = Math.floor(sampleRate * 0.004); // 4ms crisp attack guard
-  const trailGuard = Math.floor(sampleRate * 0.01); // 10ms tight natural tail (0ms dead air!)
+  const leadGuard = Math.floor(sampleRate * 0.005); // 5ms clean attack guard
+  const trailGuard = Math.floor(sampleRate * 0.018); // 18ms smooth intonation tail (zero gap, zero click)
   const start = Math.max(0, firstSample - leadGuard);
   const end = Math.min(length, lastSample + trailGuard);
   const trimmedLen = Math.max(1, end - start);
@@ -279,8 +301,8 @@ export function trimAudioBufferSilence(
   if (trimmedLen >= length - Math.floor(sampleRate * 0.015)) return buffer;
 
   const out = ctx.createBuffer(channels, trimmedLen, sampleRate);
-  const fadeIn = Math.min(trimmedLen, Math.floor(sampleRate * 0.005));
-  const fadeOut = Math.min(trimmedLen, Math.floor(sampleRate * 0.01));
+  const fadeIn = Math.min(trimmedLen, Math.floor(sampleRate * 0.004));
+  const fadeOut = Math.min(trimmedLen, Math.floor(sampleRate * 0.016));
 
   for (let ch = 0; ch < channels; ch++) {
     const src = buffer.getChannelData(ch);
@@ -350,7 +372,8 @@ class KaleidoskopAudioEngine {
   private currentBuffer: AudioBuffer | null = null;
   private currentBufferStartCtxTime = 0;
   private currentBufferStartOffset = 0;
-  private currentPlaybackRate = 1.04;
+  private currentDurationMode: "6m" | "3m" = "6m";
+  private currentPlaybackRate = NARRATION_PLAYBACK_RATE;
   private currentBufferCallbacks: {
     onProgress?: (ratio: number, durationSec?: number) => void;
     onEnded?: () => void;
@@ -368,6 +391,8 @@ class KaleidoskopAudioEngine {
   private synthUtterance: SpeechSynthesisUtterance | null = null;
   private synthProgressRaf: number | null = null;
   private synthWatchdogTimer: number | null = null;
+  private synthLeadInTimer: number | null = null;
+  private calibratedLocalCharsPerSec: number | null = null;
   private activeSessionId = 0;
   private localTTSManager = getLocalTTSManager();
   private preCacheStarted = false;
@@ -565,8 +590,28 @@ class KaleidoskopAudioEngine {
     }
   }
 
+  public setDurationMode(mode: "6m" | "3m") {
+    this.currentDurationMode = mode;
+    this.currentPlaybackRate = getPlaybackRateForMode(mode);
+  }
+
+  public unlockAudio() {
+    this.ensureContext();
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.getVoices();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   public hasActiveBuffer(): boolean {
     return Boolean(this.currentBuffer && this.isSpeaking);
+  }
+
+  public hasActiveLocalSpeech(): boolean {
+    return Boolean(this.synthUtterance && this.isSpeaking);
   }
 
   public seekToRatio(ratio: number) {
@@ -603,6 +648,10 @@ class KaleidoskopAudioEngine {
       window.clearTimeout(this.synthWatchdogTimer);
       this.synthWatchdogTimer = null;
     }
+    if (this.synthLeadInTimer !== null) {
+      window.clearTimeout(this.synthLeadInTimer);
+      this.synthLeadInTimer = null;
+    }
 
     if (this.currentBufferSource) {
       try {
@@ -615,7 +664,7 @@ class KaleidoskopAudioEngine {
       this.currentBufferSource = null;
     }
     this.currentBuffer = null;
-    if (!options?.skipSynthCancel && typeof window !== "undefined" && "speechSynthesis" in window) {
+    if ((!options?.skipSynthCancel || this.synthUtterance) && typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
         window.speechSynthesis.cancel();
       } catch {
@@ -685,6 +734,35 @@ class KaleidoskopAudioEngine {
     return fallback;
   }
 
+  private async waitForLocalVoices(timeoutMs = 700): Promise<SpeechSynthesisVoice | null> {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
+    const immediate = this.getConsistentLocalVoice();
+    if (immediate) return immediate;
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        try {
+          window.speechSynthesis.removeEventListener("voiceschanged", onChange);
+        } catch {
+          // ignore
+        }
+        resolve(this.getConsistentLocalVoice());
+      };
+      const onChange = () => {
+        if (window.speechSynthesis.getVoices().length > 0) done();
+      };
+      const timer = window.setTimeout(done, timeoutMs);
+      try {
+        window.speechSynthesis.addEventListener("voiceschanged", onChange);
+      } catch {
+        // ignore
+      }
+    });
+  }
+
   private async fetchAndDecodeTrimmedBuffer(
     sceneId: string,
     spokenText: string,
@@ -748,19 +826,23 @@ class KaleidoskopAudioEngine {
             arrayBuf = bytes.buffer;
             break;
           }
-          const errJson = (await resp.json().catch(() => ({}))) as { error?: string; code?: string };
+          const errJson = (await resp.json().catch(() => ({}))) as { error?: string; code?: string; retryAfterSec?: number };
           lastError =
             errJson.error || `Layanan suara server (${resp.status}) tidak tersedia untuk bagian ini.`;
+          const cooldownMs =
+            typeof errJson.retryAfterSec === "number" && errJson.retryAfterSec > 0
+              ? errJson.retryAfterSec * 1000
+              : 120_000;
           if (resp.status === 503 || errJson.code === "NO_SERVER_KEY") {
             this.serverKeyUnavailable = true;
             this.missedCacheKeys.add(cacheKey);
-            this.uncachedCooldownUntil = Date.now() + 90_000;
+            this.uncachedCooldownUntil = Date.now() + cooldownMs;
             this.lastFallbackReason = lastError;
             throw new Error(lastError);
           }
           if (resp.status === 429 || resp.status === 403) {
             // Cooldown ONLY affects uncached parts — ALL cached male clips continue playing!
-            this.uncachedCooldownUntil = Date.now() + 90_000;
+            this.uncachedCooldownUntil = Date.now() + cooldownMs;
             this.lastFallbackReason = lastError;
             throw new Error(lastError);
           }
@@ -1060,37 +1142,28 @@ class KaleidoskopAudioEngine {
         }
       }
 
-      // Try local TTS pre-cache first (seamless, same voice)
-      const cacheKey = `${sceneId}|${voiceId}|v8|${spokenText}`;
-      const localCacheKey = this.localTTSManager.getCacheKey(sceneId, spokenText, voiceId);
-      const localCached = await this.localTTSManager.getCache(localCacheKey);
+      // Use already-loaded local voice synchronously (0ms inter-scene gap!) or wait briefly on first load
+      const localVoice = this.getConsistentLocalVoice() ?? (await this.waitForLocalVoices(700));
+      if (sessionId !== this.activeSessionId) return;
 
-      if (localCached) {
-        // Use local SpeechSynthesis with pre-cached timing
-        onBackendResolved?.("local", "Menggunakan suara lokal cadangan (sudah di-pre-cache)");
-        this.playLocalSpeech(sessionId, spokenText, preset, voiceId, {
-          initialRatio: clampedRatio,
-          onDurationReady,
-          onProgress,
-          onEnded,
-          onUnavailable,
-        });
-        return;
-      }
-
-      // Fallback to regular local speech
-      const localVoice = this.getConsistentLocalVoice();
-      if (!localVoice || this.lockedLocalIsFemaleFallback) {
+      if (!localVoice) {
         onBackendResolved?.(
           "local",
-          `Suara server untuk ${voiceId === "Charon" ? "Pria Bariton Teater" : "Pria Gema Teater"} belum tersedia. Tampilan & musik latar tetap berjalan sinkron tanpa beralih ke suara perempuan.`
+          `Suara server untuk ${voiceId === "Charon" ? "Pria Bariton Teater" : "Pria Gema Teater"} belum tersedia dan browser belum memiliki suara Bahasa Indonesia. Tampilan & musik latar tetap berjalan sinkron.`
         );
         onUnavailable?.();
         return;
       }
-      onBackendResolved?.("local", this.lastFallbackReason || undefined);
+
+      const notice =
+        this.lastFallbackReason ||
+        (this.lockedLocalIsFemaleFallback
+          ? "Suara server belum tersedia. Menggunakan suara lokal perangkat (nada diturunkan) agar narasi & subtitle tetap sinkron."
+          : "Menggunakan suara lokal perangkat agar narasi & subtitle tetap sinkron.");
+      onBackendResolved?.("local", notice);
       this.playLocalSpeech(sessionId, spokenText, preset, voiceId, {
         initialRatio: clampedRatio,
+        leadInSec: safeLeadInSec,
         onDurationReady,
         onProgress,
         onEnded,
@@ -1099,14 +1172,19 @@ class KaleidoskopAudioEngine {
       return;
     }
 
+    if (!this.getConsistentLocalVoice()) {
+      await this.waitForLocalVoices(700);
+      if (sessionId !== this.activeSessionId) return;
+    }
     const fallbackNotice =
       this.lastFallbackReason ??
       (this.lockedLocalIsFemaleFallback
-        ? `Perangkat hanya memiliki suara lokal perempuan. Pilih Otomatis untuk suara ${voiceId === "Charon" ? "Pria Bariton Teater" : "Pria Gema Teater"}.`
+        ? "Menggunakan suara lokal perangkat dengan nada bariton diturunkan agar narasi tetap sinkron."
         : undefined);
     onBackendResolved?.("local", fallbackNotice);
     this.playLocalSpeech(sessionId, spokenText, preset, voiceId, {
       initialRatio: clampedRatio,
+      leadInSec: safeLeadInSec,
       onDurationReady,
       onProgress,
       onEnded,
@@ -1127,7 +1205,7 @@ class KaleidoskopAudioEngine {
       const resp = await fetch(existingUrl);
       return { bytes: await resp.arrayBuffer() };
     }
-    if (this.serverKeyUnavailable && this.missedCacheKeys.has(cacheKey)) {
+    if ((this.serverKeyUnavailable || Date.now() < this.uncachedCooldownUntil) && this.missedCacheKeys.has(cacheKey)) {
       return { bytes: null, rateLimited: true };
     }
     const resp = await fetch("/api/tts", {
@@ -1137,17 +1215,22 @@ class KaleidoskopAudioEngine {
         text: spokenText,
         voice: voiceId,
         style: MALE_VOICE_STYLE[voiceId],
-        cacheOnly: options?.cacheOnly === true || this.serverKeyUnavailable,
+        cacheOnly: options?.cacheOnly === true || this.serverKeyUnavailable || Date.now() < this.uncachedCooldownUntil,
       }),
     });
     if (resp.status === 503) {
       this.serverKeyUnavailable = true;
       this.missedCacheKeys.add(cacheKey);
-      this.uncachedCooldownUntil = Date.now() + 90_000;
+      this.uncachedCooldownUntil = Date.now() + 120_000;
       return { bytes: null, rateLimited: true };
     }
     if (resp.status === 429 || resp.status === 403) {
-      this.uncachedCooldownUntil = Date.now() + 90_000;
+      const errJson = (await resp.json().catch(() => ({}))) as { retryAfterSec?: number };
+      const cooldownMs =
+        typeof errJson.retryAfterSec === "number" && errJson.retryAfterSec > 0
+          ? errJson.retryAfterSec * 1000
+          : 120_000;
+      this.uncachedCooldownUntil = Date.now() + cooldownMs;
       return { bytes: null, rateLimited: true };
     }
     if (resp.status === 404) {
@@ -1249,6 +1332,7 @@ class KaleidoskopAudioEngine {
     voiceId: MaleVoiceId,
     callbacks: {
       initialRatio?: number;
+      leadInSec?: number;
       onDurationReady?: (durationSec: number) => void;
       onProgress?: (ratio: number, durationSec?: number) => void;
       onEnded?: () => void;
@@ -1262,26 +1346,38 @@ class KaleidoskopAudioEngine {
       return;
     }
 
-    // Slice starting near the requested ratio when scrubbing into local speech
+    // Slice starting at the exact spoken-weight position (handles long numbers & Rp currency accurately!)
+    const fullMap = buildSpokenWeightMap(text);
     const initRatio = Math.max(0, Math.min(0.95, callbacks.initialRatio ?? 0));
-    let spokenSlice = text;
-    if (initRatio > 0.03) {
-      const charGuess = Math.floor(initRatio * text.length);
-      const nextSpace = text.indexOf(" ", charGuess);
-      if (nextSpace > 0 && nextSpace < text.length - 8) {
-        spokenSlice = text.slice(nextSpace + 1).trim();
+    let sliceStartChar = 0;
+    if (initRatio > 0.02 && text.length > 16) {
+      const targetWeight = initRatio * fullMap.total;
+      let idx = 0;
+      while (idx < text.length && fullMap.cumulative[idx] < targetWeight) {
+        idx++;
+      }
+      // Snap cleanly to the start of the word at/before idx so we never cut a word in half
+      while (idx > 0 && text[idx - 1] !== " ") {
+        idx--;
+      }
+      while (idx < text.length && text[idx] === " ") {
+        idx++;
+      }
+      if (idx < text.length - 6) {
+        sliceStartChar = idx;
       }
     }
-
+    const spokenSlice = text.slice(sliceStartChar).trim() || text;
+    const actualStartRatio = Math.max(0, Math.min(0.96, fullMap.cumulative[sliceStartChar] / fullMap.total));
     const { cumulative, total } = buildSpokenWeightMap(spokenSlice);
-    const fullMap = buildSpokenWeightMap(text);
     const utterance = new SpeechSynthesisUtterance(spokenSlice);
     const voice = this.getConsistentLocalVoice();
     if (voice) utterance.voice = voice;
     utterance.lang = "id-ID";
     // Distinct strictly locked pitch & cadence per selected male persona
     const isCharon = voiceId === "Charon";
-    const rate = isCharon ? 1.04 : 0.98;
+    const baseRate = getPlaybackRateForMode(this.currentDurationMode);
+    const rate = isCharon ? baseRate : Math.max(0.95, baseRate - 0.06);
     utterance.rate = rate;
     utterance.pitch = isCharon
       ? this.lockedLocalIsFemaleFallback
@@ -1291,11 +1387,18 @@ class KaleidoskopAudioEngine {
         ? 0.72
         : 0.78;
 
-    const fullEstDurationSec = Math.max(4, fullMap.total / (15.2 * rate));
+    // Use calibrated speed from prior spoken scenes (or realistic Indonesian local SpeechSynthesis baseline)
+    const baseCharsPerSec = (this.calibratedLocalCharsPerSec ?? 14.0) * rate;
+    const fullEstDurationSec = Math.max(4, fullMap.total / baseCharsPerSec);
     callbacks.onDurationReady?.(fullEstDurationSec);
-    const estDurationSec = Math.max(1.5, total / (15.2 * rate));
-    const startedAt = performance.now();
-    let maxBoundaryRatio = initRatio;
+    callbacks.onProgress?.(actualStartRatio, fullEstDurationSec);
+    const estDurationSec = Math.max(1.5, total / baseCharsPerSec);
+    const safeLeadInMs = Math.max(0, Math.round((callbacks.leadInSec ?? 0) * 1000));
+    let startedAt = performance.now();
+    let maxBoundaryRatio = actualStartRatio;
+    let lastBoundaryTime = 0;
+    let observedCharsPerSec = baseCharsPerSec;
+    let smoothRatio = actualStartRatio;
     let finished = false;
 
     const cleanup = () => {
@@ -1306,6 +1409,10 @@ class KaleidoskopAudioEngine {
       if (this.synthWatchdogTimer !== null) {
         window.clearTimeout(this.synthWatchdogTimer);
         this.synthWatchdogTimer = null;
+      }
+      if (this.synthLeadInTimer !== null) {
+        window.clearTimeout(this.synthLeadInTimer);
+        this.synthLeadInTimer = null;
       }
     };
 
@@ -1318,61 +1425,98 @@ class KaleidoskopAudioEngine {
       callbacks.onEnded?.();
     };
 
-    // 60fps smooth progress synced to spoken-weight curve (never choppy or frozen!)
-    const rafStep = () => {
-      if (finished || sessionId !== this.activeSessionId) {
-        cleanup();
-        return;
-      }
-      const elapsedSec = (performance.now() - startedAt) / 1000;
-      const sliceRatio = Math.min(0.985, elapsedSec / estDurationSec);
-      const timeRatio = initRatio + (1 - initRatio) * sliceRatio;
-      const ratio = maxBoundaryRatio > initRatio ? maxBoundaryRatio * 0.7 + timeRatio * 0.3 : timeRatio;
-      callbacks.onProgress?.(Math.min(0.99, Math.max(0, ratio)), fullEstDurationSec);
+    const beginSpeaking = () => {
+      if (finished || sessionId !== this.activeSessionId) return;
+      startedAt = performance.now();
+
+      // 60fps smooth adaptive progress synced to real onboundary timestamps + spoken-weight curve
+      const rafStep = () => {
+        if (finished || sessionId !== this.activeSessionId) {
+          cleanup();
+          return;
+        }
+        const elapsedSec = Math.max(0, (performance.now() - startedAt) / 1000);
+        const adaptiveEstSec = Math.max(1.5, total / observedCharsPerSec);
+        const sliceRatio = Math.min(0.99, elapsedSec / adaptiveEstSec);
+        const timeRatio = actualStartRatio + (1 - actualStartRatio) * sliceRatio;
+        const hasFreshBoundary = lastBoundaryTime > 0 && performance.now() - lastBoundaryTime < 1800;
+        const targetRatio = hasFreshBoundary
+          ? Math.max(smoothRatio, maxBoundaryRatio * 0.78 + timeRatio * 0.22)
+          : Math.max(smoothRatio, timeRatio);
+        smoothRatio = smoothRatio + (targetRatio - smoothRatio) * 0.25;
+        callbacks.onProgress?.(Math.min(0.99, Math.max(0, smoothRatio)), fullEstDurationSec);
+        this.synthProgressRaf = window.requestAnimationFrame(rafStep);
+      };
       this.synthProgressRaf = window.requestAnimationFrame(rafStep);
-    };
-    this.synthProgressRaf = window.requestAnimationFrame(rafStep);
 
-    utterance.onboundary = (ev) => {
-      if (finished || sessionId !== this.activeSessionId) return;
-      if (ev.charIndex >= 0) {
-        const clampedIdx = Math.min(cumulative.length - 1, ev.charIndex);
-        const sliceWeighted = cumulative[clampedIdx] / total;
-        const mappedRatio = initRatio + (1 - initRatio) * sliceWeighted;
-        maxBoundaryRatio = Math.max(maxBoundaryRatio, Math.min(0.99, mappedRatio));
-      }
-    };
+      utterance.onboundary = (ev) => {
+        if (finished || sessionId !== this.activeSessionId) return;
+        if (ev.charIndex >= 0) {
+          const clampedIdx = Math.min(cumulative.length - 1, ev.charIndex);
+          const weightedSoFar = cumulative[clampedIdx];
+          const elapsedSec = (performance.now() - startedAt) / 1000;
+          if (elapsedSec > 0.6 && weightedSoFar > 8) {
+            const measured = Math.max(9.0, Math.min(20.0, weightedSoFar / elapsedSec));
+            observedCharsPerSec = observedCharsPerSec * 0.65 + measured * 0.35;
+          }
+          const sliceWeighted = weightedSoFar / Math.max(1, total);
+          const mappedRatio = actualStartRatio + (1 - actualStartRatio) * sliceWeighted;
+          maxBoundaryRatio = Math.max(maxBoundaryRatio, Math.min(0.99, mappedRatio));
+          lastBoundaryTime = performance.now();
+        }
+      };
 
-    utterance.onend = () => {
-      finishScene();
-    };
-
-    utterance.onerror = () => {
-      if (finished || sessionId !== this.activeSessionId) return;
-      finished = true;
-      cleanup();
-      this.synthUtterance = null;
-      this.isSpeaking = false;
-      this.updateMusicDucking();
-      callbacks.onUnavailable?.();
-    };
-
-    // Watchdog guarantees scene never stalls if a browser drops SpeechSynthesis onend
-    this.synthWatchdogTimer = window.setTimeout(() => {
-      if (!finished && sessionId === this.activeSessionId) {
-        try {
-          window.speechSynthesis.cancel();
-        } catch {
-          // ignore
+      utterance.onend = () => {
+        const realElapsedSec = (performance.now() - startedAt) / 1000;
+        if (realElapsedSec > 2.5 && total > 35) {
+          const trueNormSpeed = Math.max(8.5, Math.min(19.0, (total / realElapsedSec) / Math.max(0.85, rate)));
+          this.calibratedLocalCharsPerSec = this.calibratedLocalCharsPerSec
+            ? this.calibratedLocalCharsPerSec * 0.55 + trueNormSpeed * 0.45
+            : trueNormSpeed;
         }
         finishScene();
+      };
+
+      utterance.onerror = (ev) => {
+        if (finished || sessionId !== this.activeSessionId) return;
+        // Ignore deliberate cancellation events
+        if (ev.error === "canceled" || ev.error === "interrupted") return;
+        finished = true;
+        cleanup();
+        this.synthUtterance = null;
+        this.isSpeaking = false;
+        this.updateMusicDucking();
+        callbacks.onUnavailable?.();
+      };
+
+      // Generous watchdog prevents cutting off slower Indonesian voices mid-sentence
+      const watchdogMs = Math.round(Math.max(estDurationSec * 1.65, estDurationSec + 10) * 1000);
+      this.synthWatchdogTimer = window.setTimeout(() => {
+        if (!finished && sessionId === this.activeSessionId) {
+          try {
+            window.speechSynthesis.cancel();
+          } catch {
+            // ignore
+          }
+          finishScene();
+        }
+      }, watchdogMs);
+
+      try {
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        finishScene();
       }
-    }, Math.round((estDurationSec + 2.5) * 1000));
+    };
 
     this.synthUtterance = utterance;
     this.isSpeaking = true;
     this.updateMusicDucking();
-    window.speechSynthesis.speak(utterance);
+    if (safeLeadInMs > 0) {
+      this.synthLeadInTimer = window.setTimeout(beginSpeaking, safeLeadInMs);
+    } else {
+      beginSpeaking();
+    }
   }
 }
 

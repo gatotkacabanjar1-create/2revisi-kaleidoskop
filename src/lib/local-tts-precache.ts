@@ -1,3 +1,4 @@
+import { buildSpokenWeightMap } from "../data/kaleidoskopData";
 /**
  * Local TTS Pre-Cache Manager - Client Side
  * Generates SpeechSynthesis audio in background and stores as base64 WAV
@@ -103,7 +104,7 @@ export class LocalTTSPreCacheManager {
   // CACHE KEY GENERATION (must match server)
   // ---------------------------------------------------------------------------
 
-  private getCacheKey(sceneId: string, text: string, voice: "Fenrir" | "Charon"): string {
+  getCacheKey(sceneId: string, text: string, voice: "Fenrir" | "Charon"): string {
     // Must match server: v9|voice|style|text
     const style = voice === "Charon"
       ? "Deep warm baritone Indonesian male theatrical narrator. Focused broadcast-compressed authoritative tone, firm warm resonance, crisp medium-fast tempo, razor-clear on every number and item, no dragging pauses, exact same male baritone voice every slide. Read verbatim."
@@ -203,49 +204,8 @@ export class LocalTTSPreCacheManager {
   // Alternative: Use Web Speech API with getVoices and estimate duration
   
   private async generateLocalTTS(text: string, voice: "Fenrir" | "Charon"): Promise<{ base64: string; durationSec: number }> {
-    // Since we can't easily capture SpeechSynthesis output to WAV in all browsers,
-    // we'll use a different strategy: generate a silent WAV with correct duration
-    // and let the client play via SpeechSynthesis at runtime.
-    // The cache stores the TEXT, not the audio. At playback, use SpeechSynthesis directly.
-    
-    // For true offline audio, we'd need a different approach (e.g., WASM TTS)
-    // But for now, cache the "recipe" for local playback
-    
-    const spokenText = this.normalizeForSpeech(text);
-    const words = spokenText.split(/\s+/).length;
-    const rate = voice === "Charon" ? 1.04 : 0.98;
-    const estimatedDuration = Math.max(1, words / (15 * rate)); // ~15 words/sec at rate 1.0
-    
-    // Create a minimal WAV header with silence (placeholder)
-    // Real audio will be generated at playback time via SpeechSynthesis
-    const sampleRate = 24000;
-    const durationSec = estimatedDuration;
-    const numChannels = 1;
-    const bitsPerSample = 16;
-    const numSamples = Math.floor(sampleRate * durationSec);
-    const dataSize = numSamples * numChannels * (bitsPerSample / 8);
-    const buffer = new ArrayBuffer(44 + dataSize);
-    const view = new DataView(buffer);
-    
-    // RIFF header
-    writeString(view, 0, "RIFF");
-    view.setUint32(4, 36 + dataSize, true);
-    writeString(view, 8, "WAVE");
-    writeString(view, 12, "fmt ");
-    view.setUint32(16, 16, true);
-    view.setUint16(20, 1, true); // PCM
-    view.setUint16(22, numChannels, true);
-    view.setUint32(24, sampleRate, true);
-    view.setUint32(28, sampleRate * numChannels * bitsPerSample / 8, true);
-    view.setUint16(32, numChannels * bitsPerSample / 8, true);
-    view.setUint16(34, bitsPerSample, true);
-    writeString(view, 36, "data");
-    view.setUint32(40, dataSize, true);
-    // Data section left as zeros (silence)
-    
-    const base64 = btoa(String.fromCharCode(...new Uint8Array(buffer)));
-    
-    return { base64, durationSec };
+    const durationSec = this.estimateDuration(this.normalizeForSpeech(text), voice);
+    return { base64: "", durationSec };
   }
 
   // ---------------------------------------------------------------------------
@@ -468,7 +428,7 @@ export class LocalTTSPreCacheManager {
           try { synth.cancel(); } catch {}
           finish();
         }
-      }, (totalDuration + 3) * 1000);
+      }, Math.round(Math.max(totalDuration * 1.65, totalDuration + 10) * 1000));
 
       utterance.onend = () => {
         clearTimeout(watchdog);
@@ -480,9 +440,9 @@ export class LocalTTSPreCacheManager {
   }
 
   private estimateDuration(text: string, voice: "Fenrir" | "Charon"): number {
-    const words = text.split(/\s+/).length;
     const rate = voice === "Charon" ? 1.04 : 0.98;
-    return Math.max(1, words / (15 * rate));
+    const { total } = buildSpokenWeightMap(text);
+    return Math.max(4, total / (15.2 * rate));
   }
 
   // ---------------------------------------------------------------------------
@@ -525,8 +485,18 @@ export class LocalTTSPreCacheManager {
       }
     }
 
-    return btoa(String.fromCharCode(...new Uint8Array(buffer)));
+    return arrayBufferToBase64(buffer);
   }
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunkSize)));
+  }
+  return btoa(binary);
 }
 
 function writeString(view: DataView, offset: number, str: string) {

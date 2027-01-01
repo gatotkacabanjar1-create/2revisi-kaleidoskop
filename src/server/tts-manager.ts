@@ -29,15 +29,37 @@ interface TTSConfig {
 
 const DEFAULT_CONFIG: TTSConfig = {
   apiKeys: [], // Filled from env at runtime
-  models: ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"],
+  models: ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"],
   fallbackModel: "gemini-3.1-flash-tts-preview",
   maxCacheEntries: 200,
-  cacheDir: path.join(__dirname, "data", "tts-cache"),
+  cacheDir: path.resolve(__dirname, "..", "..", "data", "tts-cache"),
   rateLimitCooldownMs: 120_000, // 2 minutes
   requestDelayMs: 500, // 500ms between requests
   maxRetries: 2,
   quotaWarningThreshold: 50, // Warn when < 50 requests estimated remaining
 };
+
+const MALE_VOICE_STYLE: Record<"Fenrir" | "Charon", string> = {
+  Fenrir:
+    "Deep resonant adult Indonesian male theatrical narrator. Rich low chest bass, warm dark hall resonance, broadcast-compressed authoritative tone, crisp medium-fast tempo, razor-clear on every number and item, seamless continuous intonation with no trailing pauses, exact same male voice every slide. Read verbatim.",
+  Charon:
+    "Deep warm baritone Indonesian male theatrical narrator. Focused broadcast-compressed authoritative tone, firm warm resonance, crisp medium-fast tempo, razor-clear on every number and item, seamless continuous intonation with no trailing pauses, exact same male baritone voice every slide. Read verbatim.",
+};
+
+function normalizeNarrationText(text: string): string {
+  return text
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\bTPT\b/g, "Tingkat Pengangguran Terbuka")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function buildVoiceStyle(text: string, voice: "Fenrir" | "Charon"): string {
+  const baseStyle = MALE_VOICE_STYLE[voice];
+  return text.toLowerCase().includes("gabah")
+    ? `${baseStyle} Pronounce 'gabah' as ga-bah.`
+    : baseStyle;
+}
 
 // ============================================================================
 // TYPES
@@ -96,10 +118,39 @@ interface UsageStats {
 // TTS MANAGER CLASS
 // ============================================================================
 
+function parseRetryDelayMs(message: string, fallbackMs: number): number {
+  const jsonMatch = message.match(/retryDelay["\x27\s:]+(\d+)s/i);
+  if (jsonMatch) {
+    return Math.min(24 * 3600_000, Math.max(fallbackMs, Number(jsonMatch[1]) * 1000));
+  }
+  const hmsMatch = message.match(/retry\s+in\s+(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?/i);
+  if (hmsMatch && (hmsMatch[1] || hmsMatch[2] || hmsMatch[3])) {
+    const secs =
+      (Number(hmsMatch[1] || 0) * 3600) +
+      (Number(hmsMatch[2] || 0) * 60) +
+      Math.ceil(Number(hmsMatch[3] || 0));
+    if (secs > 0) {
+      return Math.min(24 * 3600_000, Math.max(fallbackMs, secs * 1000));
+    }
+  }
+  return fallbackMs;
+}
+
+function isQuotaErrorMessage(message: string): boolean {
+  const msg = message.toLowerCase();
+  return (
+    msg.includes("429") ||
+    msg.includes("quota") ||
+    msg.includes("resource_exhausted") ||
+    msg.includes("rate limit")
+  );
+}
+
 export class TTSManager {
   private config: TTSConfig;
   private clients: Map<number, GoogleGenAI> = new Map();
   private keyHealth: KeyHealth[] = [];
+  private modelCooldowns = new Map<string, number>(); // `${keyIndex}:${model}` -> epoch ms
   private currentKeyIndex = 0;
   private memoryCache = new Map<string, CachedAudio>();
   private requestQueue: Array<{ request: TTSRequest; resolve: (v: TTSResponse) => void; reject: (e: Error) => void }> = [];
@@ -147,7 +198,7 @@ export class TTSManager {
         apiKey: key,
         apiVersion: "v1beta",
         httpOptions: {
-          headers: { "User-Agent": "kaleidoskop-tts-manager" },
+          headers: { "User-Agent": "aistudio-build" },
         },
       }));
     });
@@ -240,6 +291,27 @@ export class TTSManager {
     }
   }
 
+  private isModelInCooldown(keyIndex: number, model: string): boolean {
+    const until = this.modelCooldowns.get(`${keyIndex}:${model}`) || 0;
+    return Date.now() < until;
+  }
+
+  private setModelCooldown(keyIndex: number, model: string, message: string): number {
+    const retryMs = parseRetryDelayMs(message, this.config.rateLimitCooldownMs);
+    const until = Date.now() + retryMs;
+    this.modelCooldowns.set(`${keyIndex}:${model}`, until);
+    return until;
+  }
+
+  private getEarliestRetryAfterSec(): number {
+    const now = Date.now();
+    let earliest = Infinity;
+    for (const h of this.keyHealth) {
+      if (h.cooldownUntil > now) earliest = Math.min(earliest, h.cooldownUntil);
+    }
+    return earliest < Infinity ? Math.max(60, Math.ceil((earliest - now) / 1000)) : 0;
+  }
+
   // ============================================================================
   // KEY ROTATION & HEALTH
   // ============================================================================
@@ -284,22 +356,27 @@ export class TTSManager {
     health.lastErrorTime = Date.now();
 
     const msg = error.message.toLowerCase();
-    const isRateLimit = msg.includes("429") || msg.includes("quota") || msg.includes("resource_exhausted");
-    const isAuthError = msg.includes("403") || msg.includes("permission_denied") || msg.includes("billing") || msg.includes("api_key_invalid");
+    const isRateLimit = isQuotaErrorMessage(error.message);
+    const isAuthError =
+      !isRateLimit &&
+      (msg.includes("403") ||
+        msg.includes("permission_denied") ||
+        msg.includes("api_key_invalid") ||
+        msg.includes("unauthenticated"));
 
     if (isRateLimit) {
-      health.cooldownUntil = Date.now() + this.config.rateLimitCooldownMs;
-      console.warn(`[TTSManager] Key ${keyIndex} rate limited, cooldown until ${new Date(health.cooldownUntil).toISOString()}`);
-    }
-
-    if (isAuthError) {
+      const retryMs = parseRetryDelayMs(error.message, this.config.rateLimitCooldownMs);
+      health.cooldownUntil = Date.now() + retryMs;
+      const mins = Math.ceil(retryMs / 60_000);
+      console.info(`[TTSManager] Key ${keyIndex} entered ${mins}m quota cooldown; serving cache/local fallback.`);
+    } else if (isAuthError) {
       health.healthy = false;
       health.cooldownUntil = Date.now() + 3600_000; // 1 hour cooldown for auth errors
       console.error(`[TTSManager] Key ${keyIndex} auth error, marked unhealthy: ${error.message}`);
     }
 
     // Auto-recover after cooldown
-    if (health.consecutiveErrors > 0 && now > health.cooldownUntil) {
+    if (health.consecutiveErrors > 0 && Date.now() > health.cooldownUntil) {
       health.consecutiveErrors = Math.max(0, health.consecutiveErrors - 1);
       if (health.consecutiveErrors === 0) health.healthy = true;
     }
@@ -427,7 +504,15 @@ export class TTSManager {
         // Try primary models
         let synthesized: CachedAudio | null = null;
 
+        let allModelsCoolingDown = true;
+        let earliestCooldown = Infinity;
+
         for (const model of this.config.models) {
+          if (this.isModelInCooldown(keyIndex, model)) {
+            earliestCooldown = Math.min(earliestCooldown, this.modelCooldowns.get(`${keyIndex}:${model}`) || Infinity);
+            continue;
+          }
+          allModelsCoolingDown = false;
           try {
             const interaction = await client.interactions.create({
               model,
@@ -445,9 +530,15 @@ export class TTSManager {
 
             const audio = interaction.output_audio;
             if (audio?.data) {
+              const rawMime = audio.mime_type || "audio/wav";
+              const rawBuf = Buffer.from(audio.data, "base64");
+              const isWav = rawMime.includes("wav") || rawBuf.toString("ascii", 0, 4) === "RIFF";
+              const rateMatch = rawMime.match(/rate=(\d+)/i);
+              const sampleRate = rateMatch ? Number(rateMatch[1]) || 24000 : 24000;
+              const finalBuf = isWav ? rawBuf : this.pcmToWavBuffer(rawBuf, sampleRate);
               synthesized = {
-                audioBase64: audio.data,
-                mimeType: audio.mime_type || "audio/wav",
+                audioBase64: finalBuf.toString("base64"),
+                mimeType: "audio/wav",
                 model,
                 createdAt: Date.now(),
                 keyIndex,
@@ -456,52 +547,79 @@ export class TTSManager {
             }
           } catch (err) {
             lastError = err as Error;
+            const eMsg = lastError.message || String(lastError);
+            if (isQuotaErrorMessage(eMsg)) {
+              const until = this.setModelCooldown(keyIndex, model, eMsg);
+              earliestCooldown = Math.min(earliestCooldown, until);
+              console.info(`[TTSManager] Model ${model} quota reached (429); skipping until ${new Date(until).toISOString()}`);
+            } else {
+              console.info(`[TTSManager] Model ${model} unavailable: ${eMsg.slice(0, 140)}`);
+            }
             continue;
           }
         }
 
-        // Fallback model
+        // Fallback model (skipped while in 429 cooldown)
         if (!synthesized) {
-          try {
-            const prompt = request.voice === "Charon"
-              ? `Bacakan teks bahasa Indonesia berikut persis seperti tertulis. Gunakan suara pria dewasa bariton hangat teater, tegas, fokus siaran, tempo sedang-cepat tanpa jeda bertele-tele, konsisten di setiap bagian.\n\n${request.text}`
-              : `Bacakan teks bahasa Indonesia berikut persis seperti tertulis. Gunakan suara pria dewasa gema teater dengan bass dada rendah, hangat berwibawa, kompresi siaran, tempo sedang-cepat tanpa jeda bertele-tele, konsisten di setiap bagian.\n\n${request.text}`;
+          if (this.isModelInCooldown(keyIndex, this.config.fallbackModel)) {
+            earliestCooldown = Math.min(earliestCooldown, this.modelCooldowns.get(`${keyIndex}:${this.config.fallbackModel}`) || Infinity);
+          } else {
+            allModelsCoolingDown = false;
+            try {
+              const prompt = request.voice === "Charon"
+                ? `Bacakan teks bahasa Indonesia berikut persis seperti tertulis. Gunakan suara pria dewasa bariton hangat teater, tegas, fokus siaran, tempo sedang-cepat tanpa jeda bertele-tele, konsisten di setiap bagian.\n\n${request.text}`
+                : `Bacakan teks bahasa Indonesia berikut persis seperti tertulis. Gunakan suara pria dewasa gema teater dengan bass dada rendah, hangat berwibawa, kompresi siaran, tempo sedang-cepat tanpa jeda bertele-tele, konsisten di setiap bagian.\n\n${request.text}`;
 
-            const resp = await client.models.generateContent({
-              model: this.config.fallbackModel,
-              contents: [{ parts: [{ text: prompt }] }],
-              config: {
-                responseModalities: ["AUDIO"],
-                speechConfig: {
-                  voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName: request.voice },
+              const resp = await client.models.generateContent({
+                model: this.config.fallbackModel,
+                contents: [{ parts: [{ text: prompt }] }],
+                config: {
+                  responseModalities: ["AUDIO"],
+                  speechConfig: {
+                    voiceConfig: {
+                      prebuiltVoiceConfig: { voiceName: request.voice },
+                    },
                   },
                 },
-              },
-            });
+              });
 
-            const inlineAudio = resp.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-            if (inlineAudio?.data) {
-              const rawMime = inlineAudio.mimeType || "audio/L16;codec=pcm;rate=24000";
-              const rateMatch = rawMime.match(/rate=(\d+)/i);
-              const sampleRate = rateMatch ? Number(rateMatch[1]) || 24000 : 24000;
-              const rawBuf = Buffer.from(inlineAudio.data, "base64");
-              const isWav = rawMime.includes("wav") || rawBuf.toString("ascii", 0, 4) === "RIFF";
-              const wavBuf = isWav ? rawBuf : this.pcmToWavBuffer(rawBuf, sampleRate);
-              synthesized = {
-                audioBase64: wavBuf.toString("base64"),
-                mimeType: "audio/wav",
-                model: this.config.fallbackModel,
-                createdAt: Date.now(),
-                keyIndex,
-              };
+              const inlineAudio = resp.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+              if (inlineAudio?.data) {
+                const rawMime = inlineAudio.mimeType || "audio/L16;codec=pcm;rate=24000";
+                const rateMatch = rawMime.match(/rate=(\d+)/i);
+                const sampleRate = rateMatch ? Number(rateMatch[1]) || 24000 : 24000;
+                const rawBuf = Buffer.from(inlineAudio.data, "base64");
+                const isWav = rawMime.includes("wav") || rawBuf.toString("ascii", 0, 4) === "RIFF";
+                const wavBuf = isWav ? rawBuf : this.pcmToWavBuffer(rawBuf, sampleRate);
+                synthesized = {
+                  audioBase64: wavBuf.toString("base64"),
+                  mimeType: "audio/wav",
+                  model: this.config.fallbackModel,
+                  createdAt: Date.now(),
+                  keyIndex,
+                };
+              }
+            } catch (err) {
+              lastError = err as Error;
+              const eMsg = lastError.message || String(lastError);
+              if (isQuotaErrorMessage(eMsg)) {
+                const until = this.setModelCooldown(keyIndex, this.config.fallbackModel, eMsg);
+                earliestCooldown = Math.min(earliestCooldown, until);
+                console.info(`[TTSManager] Fallback ${this.config.fallbackModel} quota reached (429); skipping until ${new Date(until).toISOString()}`);
+              } else {
+                console.info(`[TTSManager] Fallback ${this.config.fallbackModel} unavailable: ${eMsg.slice(0, 140)}`);
+              }
             }
-          } catch (err) {
-            lastError = err as Error;
           }
         }
 
-        if (!synthesized) throw lastError ?? new Error("No audio generated");
+        if (!synthesized) {
+          if (allModelsCoolingDown || (earliestCooldown < Infinity && isQuotaErrorMessage(lastError?.message || ""))) {
+            health.cooldownUntil = Math.max(health.cooldownUntil, earliestCooldown < Infinity ? earliestCooldown : Date.now() + this.config.rateLimitCooldownMs);
+            throw new Error("ALL_KEYS_EXHAUSTED");
+          }
+          throw lastError ?? new Error("No audio generated");
+        }
 
         // Success - cache and return
         this.markKeySuccess(keyIndex);
@@ -525,6 +643,11 @@ export class TTSManager {
         this.usageStats.totalErrors++;
         this.rotateKey();
         
+        const errLow = (lastError.message || "").toLowerCase();
+        const isQuotaExhausted = errLow.includes("429") || errLow.includes("resource_exhausted") || errLow.includes("quota");
+        if (isQuotaExhausted && this.keyHealth.length <= 1) {
+          break; // Do not spam a single exhausted key
+        }
         // Wait before retry
         if (attempt < this.config.maxRetries - 1) {
           await new Promise(r => setTimeout(r, 500 * (attempt + 1)));
@@ -610,21 +733,10 @@ export class TTSManager {
 
   handleTTSRequest = async (req: any, res: any) => {
     try {
-      const rawText = (typeof req.body?.text === "string" ? req.body.text : "")
-        .replace(/\[[^\]]*\]/g, " ")
-        .replace(/\bTPT\b/g, "Tingkat Pengangguran Terbuka")
-        .replace(/\s{2,}/g, " ")
-        .trim();
-
+      const rawText = normalizeNarrationText(typeof req.body?.text === "string" ? req.body.text : "");
       const rawVoice = typeof req.body?.voice === "string" ? req.body.voice : "Charon";
-      const voice = ["Fenrir", "Charon"].includes(rawVoice) ? rawVoice : "Charon";
-
-      const hasGabah = rawText.toLowerCase().includes("gabah");
-      const baseStyle = voice === "Charon"
-        ? "Deep warm baritone Indonesian male theatrical narrator. Focused broadcast-compressed authoritative tone, firm warm resonance, crisp medium-fast tempo, razor-clear on every number and item, no dragging pauses, exact same male baritone voice every slide. Read verbatim."
-        : "Deep resonant adult Indonesian male theatrical narrator. Rich low chest bass, warm dark hall resonance, broadcast-compressed authoritative tone, crisp medium-fast tempo, crystal clear on every number, exact same male voice every slide. Read verbatim.";
-
-      const style = hasGabah ? `${baseStyle} Pronounce 'gabah' as ga-bah.` : baseStyle;
+      const voice: "Fenrir" | "Charon" = rawVoice === "Fenrir" ? "Fenrir" : "Charon";
+      const style = buildVoiceStyle(rawText, voice);
 
       if (!rawText) {
         return res.status(400).json({ error: "Teks narasi tidak boleh kosong.", fallbackRecommended: true });
@@ -658,8 +770,9 @@ export class TTSManager {
     } catch (err: unknown) {
       const errorObj = err as { status?: number; code?: string; message?: string };
       const msg = errorObj?.message || "Gagal memproses sintesis suara.";
-      const isRateLimit = msg.includes("429") || msg.includes("quota") || msg.includes("RESOURCE_EXHAUSTED");
-      const isAuthError = msg.includes("403") || msg.includes("PERMISSION_DENIED") || msg.includes("billing");
+      const msgLow = msg.toLowerCase();
+      const isRateLimit = msgLow.includes("429") || msgLow.includes("quota") || msgLow.includes("resource_exhausted") || msgLow.includes("rate limit");
+      const isAuthError = !isRateLimit && (msgLow.includes("403") || msgLow.includes("permission_denied") || msgLow.includes("api_key_invalid") || msgLow.includes("unauthenticated"));
       const isNoKey = msg.includes("NO_SERVER_KEY");
       const isAllExhausted = msg.includes("ALL_KEYS_EXHAUSTED");
       const isCacheMiss = msg.includes("CACHE_MISS");
@@ -674,38 +787,31 @@ export class TTSManager {
       } else if (isNoKey) {
         status = 503; code = "NO_SERVER_KEY"; error = "GEMINI_API_KEY belum tersedia di server. Beralih ke suara lokal browser.";
       } else if (isAllExhausted) {
-        status = 503; code = "ALL_KEYS_EXHAUSTED"; error = "Semua API key habis kuota. Gunakan mode lokal atau tambah key.";
-      } else if (isAuthError) {
-        status = 403; code = "PERMISSION_DENIED"; error = "Akses layanan suara server ditolak. Periksa API key & billing.";
+        status = 429; code = "RATE_LIMIT_429"; error = "Kuota harian TTS Free Tier tercapai. Beralih otomatis ke suara lokal browser.";
       } else if (isRateLimit) {
-        status = 429; code = "RATE_LIMIT_429"; error = "Kuota sintesis suara server tercapai sementara.";
+        status = 429; code = "RATE_LIMIT_429"; error = "Kuota harian TTS tercapai (429). Beralih otomatis ke suara lokal browser.";
+      } else if (isAuthError) {
+        status = 403; code = "PERMISSION_DENIED"; error = "Akses layanan suara server ditolak. Periksa API key di Settings > Secrets.";
       }
 
-      res.status(status).json({ error, code, fallbackRecommended });
+      const retryAfterSec = status === 429 ? this.getEarliestRetryAfterSec() : 0;
+      if (retryAfterSec > 0) res.setHeader("Retry-After", String(retryAfterSec));
+      res.status(status).json({ error, code, fallbackRecommended, retryAfterSec });
     }
   };
 
   handleCheckCache = async (req: any, res: any) => {
     const rawVoice = typeof req.body?.voice === "string" ? req.body.voice : "Charon";
-    const voice = ["Fenrir", "Charon"].includes(rawVoice) ? rawVoice : "Charon";
+    const voice: "Fenrir" | "Charon" = rawVoice === "Fenrir" ? "Fenrir" : "Charon";
     const items = Array.isArray(req.body?.items) ? req.body.items : [];
-
-    const baseStyle = voice === "Charon"
-      ? "Deep warm baritone Indonesian male theatrical narrator. Focused broadcast-compressed authoritative tone, firm warm resonance, crisp medium-fast tempo, razor-clear on every number and item, no dragging pauses, exact same male baritone voice every slide. Read verbatim."
-      : "Deep resonant adult Indonesian male theatrical narrator. Rich low chest bass, warm dark hall resonance, broadcast-compressed authoritative tone, crisp medium-fast tempo, razor-clear on every number and item, no dragging pauses, exact same male voice every slide. Read verbatim.";
 
     const cachedIds: string[] = [];
     for (const item of items) {
       const id = typeof item?.id === "string" ? item.id : "";
-      const rawText = (typeof item?.text === "string" ? item.text : "")
-        .replace(/\[[^\]]*\]/g, " ")
-        .replace(/\bTPT\b/g, "Tingkat Pengangguran Terbuka")
-        .replace(/\s{2,}/g, " ")
-        .trim();
+      const rawText = normalizeNarrationText(typeof item?.text === "string" ? item.text : "");
       if (!id || !rawText) continue;
 
-      const hasGabah = rawText.toLowerCase().includes("gabah");
-      const style = hasGabah ? `${baseStyle} Pronounce 'gabah' as ga-bah.` : baseStyle;
+      const style = buildVoiceStyle(rawText, voice);
       const cacheKey = this.getCacheKey(rawText, voice, style);
 
       if (this.memoryCache.has(cacheKey) || this.readDiskCache(cacheKey)) {
@@ -737,6 +843,7 @@ export class TTSManager {
       keys: this.getKeyHealth(),
       quotaWarning: stats.quotaWarning,
       estimatedQuotaRemaining: stats.estimatedQuotaRemaining,
+      retryAfterSec: this.getEarliestRetryAfterSec(),
     });
   };
 

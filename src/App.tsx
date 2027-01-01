@@ -14,7 +14,6 @@ import {
   RotateCcw,
   SkipBack,
   SkipForward,
-  Smartphone,
   Subtitles,
   Volume2,
   VolumeX,
@@ -35,6 +34,7 @@ import {
   AcousticPreset,
   ActiveVoiceBackend,
   INTER_SCENE_PAUSE_SEC,
+  estimateLocalSpeechDuration,
   MALE_VOICE_OPTIONS,
   MaleVoiceId,
   VoiceSourceMode,
@@ -97,11 +97,13 @@ export default function App() {
   const activeScenes = useMemo(() => getScenesForMode(durationMode), [durationMode]);
   const activeScenesRef = useRef(activeScenes);
   activeScenesRef.current = activeScenes;
-  const [aspectMode, setAspectMode] = useState<AspectMode>(savedPrefs.aspect ?? "16:9");
+  const aspectMode: AspectMode = "16:9";
   const [showSubtitles, setShowSubtitles] = useState<boolean>(savedPrefs.subtitles ?? true);
   const [acousticPreset, setAcousticPreset] = useState<AcousticPreset>(
     savedPrefs.preset ?? "gema-teater"
   );
+  const acousticPresetRef = useRef<AcousticPreset>(acousticPreset);
+  acousticPresetRef.current = acousticPreset;
   const [maleVoiceId, setMaleVoiceId] = useState<MaleVoiceId>(savedPrefs.voiceId ?? "Charon");
   const [voiceMode, setVoiceMode] = useState<VoiceSourceMode>(savedPrefs.voiceMode ?? "auto");
   const [musicEnabled, setMusicEnabled] = useState<boolean>(savedPrefs.music ?? true);
@@ -236,7 +238,11 @@ export default function App() {
     } catch {
       // ignore
     }
-  }, [acousticPreset, aspectMode, showSubtitles, musicEnabled, voiceMode, maleVoiceId, durationMode]);
+  }, [acousticPreset, showSubtitles, musicEnabled, voiceMode, maleVoiceId, durationMode]);
+
+  useEffect(() => {
+    audioEngine.setDurationMode(durationMode);
+  }, [durationMode]);
 
   useEffect(() => {
     audioEngine.applyPreset(acousticPreset, maleVoiceId);
@@ -269,34 +275,33 @@ export default function App() {
   }, []);
 
 
-  // Initialize local TTS pre-cache on mount
+  // Initialize local TTS pre-cache (debounced lightweight duration cache)
   useEffect(() => {
-    const initLocalTTS = async () => {
-      const localTTS = getLocalTTSManager();
-      await localTTS.init();
-      
-      // Build scene list from activeScenes
-      const scenes: SceneData[] = activeScenes.map((scene) => ({
-        id: scene.id,
-        text: customNarrations[scene.id] ?? scene.defaultNarration,
-        voice: maleVoiceId,
-      }));
-      
-      // Start background pre-cache
-      localTTS.preCacheAll(scenes);
-      
-      // Listen for quota warnings
-      const handleQuotaWarning = (e: CustomEvent) => {
-        console.warn("TTS quota low:", e.detail.estimatedRemaining);
-        // Could set state to show UI notification
-      };
-      window.addEventListener("tts-quota-warning", handleQuotaWarning as EventListener);
-      
-      return () => {
-        window.removeEventListener("tts-quota-warning", handleQuotaWarning as EventListener);
-      };
+    let cancelled = false;
+    const localTTS = getLocalTTSManager();
+    const handleQuotaWarning = (e: CustomEvent) => {
+      console.warn("TTS quota low:", e.detail.estimatedRemaining);
     };
-    initLocalTTS();
+    window.addEventListener("tts-quota-warning", handleQuotaWarning as EventListener);
+    const timer = window.setTimeout(() => {
+      void localTTS.init().then(() => {
+        if (cancelled) return;
+        const scenes: SceneData[] = activeScenes.map((scene) => ({
+          id: scene.id,
+          text: customNarrations[scene.id] ?? scene.defaultNarration,
+          voice: maleVoiceId,
+        }));
+        void localTTS.preCacheAll(scenes);
+      }).catch(() => {
+        // IndexedDB optional
+      });
+    }, 600);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      localTTS.abort();
+      window.removeEventListener("tts-quota-warning", handleQuotaWarning as EventListener);
+    };
   }, [activeScenes, maleVoiceId, customNarrations]);
 
   // Track previous scene for seamless dual-layer crossfade dissolve (zero dark flash/gap)
@@ -309,9 +314,16 @@ export default function App() {
     prevSceneIdRef.current = currentScene.id;
   }, [currentScene.id, activeScenes]);
 
-  // Preload all cached server WAV buffers on mount / voice change for 0ms transitions & exact timeline lengths
+  // Preload all cached server WAV buffers (or seed consistent local speech durations) so timeline & subtitles match from frame 0
   useEffect(() => {
-    setRealSceneDurations({});
+    const estimatedMap: Record<string, number> = {};
+    if (voiceMode !== "mute") {
+      for (const s of activeScenes) {
+        const txt = customNarrations[s.id] ?? s.defaultNarration;
+        estimatedMap[s.id] = estimateLocalSpeechDuration(txt, maleVoiceId, durationMode);
+      }
+    }
+    setRealSceneDurations(voiceMode === "local" ? estimatedMap : {});
     if (voiceMode !== "auto") return;
     const items = activeScenes.map((s) => ({
       id: s.id,
@@ -321,6 +333,18 @@ export default function App() {
     void audioEngine.checkServerCache(items, maleVoiceId).then((res) => {
       if (cancelled) return;
       setCacheStatus({ ...res, checked: true });
+      if (!res.available) {
+        const cachedSet = new Set(res.cachedIds);
+        setRealSceneDurations((prev) => {
+          const next = { ...prev };
+          for (const s of activeScenes) {
+            if (!cachedSet.has(s.id) && next[s.id] === undefined) {
+              next[s.id] = estimatedMap[s.id] ?? s.durationSec;
+            }
+          }
+          return next;
+        });
+      }
     });
     audioEngine.preloadAllCachedScenes(
       items,
@@ -337,7 +361,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeScenes, maleVoiceId, voiceMode, customNarrations]);
+  }, [activeScenes, maleVoiceId, voiceMode, customNarrations, durationMode]);
 
   // Prefetch next scene narration buffer while current scene is actively playing (0ms transition gap!)
   useEffect(() => {
@@ -388,7 +412,7 @@ export default function App() {
       sceneId: currentScene.id,
       text: currentNarration,
       mode: voiceMode,
-      preset: acousticPreset,
+      preset: acousticPresetRef.current,
       voiceId: maleVoiceId,
       initialRatio,
       leadInSec,
@@ -410,9 +434,12 @@ export default function App() {
           setAudioProgressRatio(null);
         }
       },
-      onProgress: (ratio) => {
+      onProgress: (ratio, freshDur) => {
         if (isScrubbingRef.current) return;
-        const dur = sceneDurationsRef.current[sceneIdxForCallback] ?? currentScene.durationSec;
+        const dur =
+          freshDur && Number.isFinite(freshDur) && freshDur > 1
+            ? freshDur
+            : (sceneDurationsRef.current[sceneIdxForCallback] ?? currentScene.durationSec);
         setAudioProgressRatio(ratio);
         setSceneElapsedSec(ratio * dur);
       },
@@ -424,7 +451,7 @@ export default function App() {
           // Hardware-timed natural sentence breath (0.51s) matching internal pauses;
           // visual 0.45s crossfade runs smoothly right inside this breath!
           seamlessAdvanceRef.current = true;
-          nextLeadInSecRef.current = INTER_SCENE_PAUSE_SEC;
+          nextLeadInSecRef.current = 0;
           voicedSceneKeyRef.current = null;
           pendingSeekRatioRef.current = 0;
           setSceneElapsedSec(0);
@@ -443,7 +470,7 @@ export default function App() {
         setAudioProgressRatio(null);
       },
     });
-  }, [playing, sceneIndex, currentScene.id, currentScene.durationSec, currentNarration, voiceMode, acousticPreset, maleVoiceId, seekCommitVersion]);
+  }, [playing, sceneIndex, currentScene.id, currentScene.durationSec, currentNarration, voiceMode, maleVoiceId, seekCommitVersion]);
 
   // Stop audio on pause/unmount
   useEffect(() => {
@@ -530,6 +557,7 @@ export default function App() {
 
   const handleTogglePlay = useCallback(() => {
     setActiveTab("panggung");
+    if (!playing) audioEngine.unlockAudio();
     setPlaying((p) => {
       if (!p) {
         const curDur = sceneDurationsRef.current[sceneIndex] ?? currentScene.durationSec;
@@ -540,15 +568,16 @@ export default function App() {
           setAudioProgressRatio(0);
           voicedSceneKeyRef.current = null;
         } else {
-          // Resume from the exact dragged/paused position
+          // Resume immediately from the exact dragged/paused position
           const ratio = Math.max(0, Math.min(0.985, sceneElapsedSec / Math.max(0.1, curDur)));
+          nextLeadInSecRef.current = 0;
           pendingSeekRatioRef.current = ratio;
           voicedSceneKeyRef.current = null;
         }
       }
       return !p;
     });
-  }, [sceneIndex, sceneElapsedSec, currentScene.durationSec]);
+  }, [playing, sceneIndex, sceneElapsedSec, currentScene.durationSec]);
 
   const handleGoScene = useCallback((idx: number, autoPlay?: boolean) => {
     const clamped = Math.max(0, Math.min(activeScenesRef.current.length - 1, idx));
@@ -561,6 +590,7 @@ export default function App() {
     setSceneIndex(clamped);
     setSceneElapsedSec(0);
     if (autoPlay !== undefined) {
+      if (autoPlay) audioEngine.unlockAudio();
       setPlaying(autoPlay);
     }
   }, []);
@@ -815,18 +845,10 @@ export default function App() {
     setFallbackNotice(null);
     setVoiceMode("auto");
     voicedSceneKeyRef.current = null;
+    nextLeadInSecRef.current = 0;
     if (playing) {
-      void audioEngine.playSceneNarration({
-        sceneId: currentScene.id,
-        text: currentNarration,
-        mode: "auto",
-        preset: acousticPreset,
-        voiceId: maleVoiceId,
-        onBackendResolved: (backend, notice) => {
-          setActiveBackend(backend);
-          if (notice) setFallbackNotice(notice);
-        },
-      });
+      pendingSeekRatioRef.current = sceneProgress;
+      setSeekCommitVersion((v) => v + 1);
     }
   };
 
@@ -997,33 +1019,25 @@ export default function App() {
                     3 Menit
                   </button>
                 </div>
-                {/* Aspect ratio toggle (16:9 / 9:16) */}
-                <div className="inline-flex items-center gap-1 rounded-lg bg-[#121217] p-1 border border-[#f5f3ee]/10 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setAspectMode("16:9")}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                    aspectMode === "16:9"
-                      ? "bg-[#d4a64a] text-[#08080a]"
-                      : "text-[#a6a39a] hover:text-white"
-                  }`}
-                >
+                {/* Format terkunci lanskap 16:9 HD (tanpa mode potret) */}
+                <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#121217] px-3 py-1.5 border border-[#f5f3ee]/10 shrink-0 text-xs font-medium text-[#f2cf78]">
                   <Monitor className="h-3.5 w-3.5" />
-                  16:9
-                </button>
+                  16:9 HD
+                </div>
                 <button
                   type="button"
-                  onClick={() => setAspectMode("9:16")}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                    aspectMode === "9:16"
-                      ? "bg-[#d4a64a] text-[#08080a]"
-                      : "text-[#a6a39a] hover:text-white"
-                  }`}
+                  onClick={() => void handleDownloadVideo()}
+                  disabled={Boolean(exportProgress && exportProgress.phase !== "done" && exportProgress.phase !== "error")}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#d4a64a] px-3.5 py-1.5 text-xs font-semibold text-[#08080a] hover:bg-[#e5bc62] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+                  title="Ekspor dan unduh presentasi video menjadi file MP4 HD 16:9"
                 >
-                  <Smartphone className="h-3.5 w-3.5" />
-                  9:16
+                  {exportProgress && exportProgress.phase !== "done" && exportProgress.phase !== "error" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5" />
+                  )}
+                  Export ke MP4
                 </button>
-                </div>
               </div>
             </div>
 
@@ -1299,11 +1313,12 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => void handleDownloadVideo()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#d4a64a]/60 bg-[#d4a64a]/16 px-2.5 py-1.5 text-xs font-semibold text-[#f2cf78] hover:bg-[#d4a64a] hover:text-[#08080a] transition-colors cursor-pointer whitespace-nowrap"
-                      title="Render dan unduh video utuh MP4 dengan transisi mulus, dubbing pria terkunci, peta, pointer & subtitle"
+                      disabled={Boolean(exportProgress && exportProgress.phase !== "done" && exportProgress.phase !== "error")}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#d4a64a] px-3 py-1.5 text-xs font-semibold text-[#08080a] hover:bg-[#e5bc62] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+                      title="Export dan download video versi MP4 16:9 HD sesuai setelan suara, teks, dan transisi saat ini"
                     >
                       <Download className="h-3.5 w-3.5" />
-                      Unduh Video Utuh
+                      Export ke MP4
                     </button>
                     <button
                       type="button"

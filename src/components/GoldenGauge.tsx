@@ -214,13 +214,13 @@ export function GoldenGauge({
           {clamped.toFixed(2).replace(".", ",")}%
         </span>
         <span
-          className={`mt-2 text-[11px] font-semibold leading-tight transition-colors ${
+          className={`mt-2 text-xs sm:text-sm font-bold leading-tight transition-colors ${
             isFinalLit ? "text-[#fff4c8]" : "text-[#f5f3ee]/85"
           }`}
         >
           {label}
         </span>
-        <span className="mt-0.5 text-[10px] text-[#c7c3b8] leading-tight">{sublabel}</span>
+        <span className="mt-0.5 text-xs sm:text-sm font-semibold text-[#f1ede2] leading-tight">{sublabel}</span>
       </div>
     </div>
   );

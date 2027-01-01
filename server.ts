@@ -7,7 +7,7 @@ import crypto from "crypto";
 import { spawn } from "child_process";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
-import { getTTSManager } from "./tts-manager.js";
+import { getTTSManager } from "./src/server/tts-manager.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;

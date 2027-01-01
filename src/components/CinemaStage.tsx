@@ -73,10 +73,14 @@ export function CinemaStage({
   const sentenceChunks = useMemo(() => buildSubtitleChunks(narrationText), [narrationText]);
   const activeSubtitle = useMemo(() => {
     if (sentenceChunks.length === 0) return { words: [] as string[], activeWordIdx: -1 };
-    const chunk =
-      sentenceChunks.find(
-        (c) => sceneProgress >= c.startRatio && sceneProgress <= c.endRatio
-      ) ?? sentenceChunks[sentenceChunks.length - 1];
+    let chunk = sentenceChunks[0];
+    for (let i = 0; i < sentenceChunks.length; i++) {
+      if (sceneProgress >= sentenceChunks[i].startRatio) {
+        chunk = sentenceChunks[i];
+      } else {
+        break;
+      }
+    }
     const localSpan = Math.max(0.01, chunk.endRatio - chunk.startRatio);
     const localProgress = Math.max(0, Math.min(0.999, (sceneProgress - chunk.startRatio) / localSpan));
     let activeWordIdx = chunk.words.length - 1;
@@ -177,25 +181,27 @@ export function CinemaStage({
         density={isVertical ? 24 : 38}
       />
 
-      {/* Unified broadcast masthead bar inside stage (no scene counter cuts) */}
-      <div className="relative z-20 flex items-center justify-between gap-4 px-4 sm:px-6 pt-3 sm:pt-3.5 pb-1.5">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <img
-            src={ASSETS.lambangKota}
-            alt="Lambang Kota Banjar"
-            referrerPolicy="no-referrer"
-            className="h-5 w-5 sm:h-6 sm:w-6 object-contain shrink-0"
-          />
-          <span className="text-[10px] sm:text-xs font-medium tracking-wide text-[#f5f3ee]/86 truncate">
+      {/* Unified broadcast masthead bar inside stage (roadside TV high-visibility crest & typography) */}
+      <div className="relative z-20 flex items-center justify-between gap-4 px-4 sm:px-6 pt-2.5 sm:pt-3 pb-1.5 bg-gradient-to-b from-[#08080c]/92 via-[#08080c]/60 to-transparent">
+        <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
+          <div className="flex items-center justify-center rounded-lg bg-white/92 p-1 shadow-[0_0_18px_rgba(248,225,166,0.45)] ring-1 ring-[#f0c869]/70 shrink-0">
+            <img
+              src={ASSETS.lambangKota}
+              alt="Lambang Kota Banjar"
+              referrerPolicy="no-referrer"
+              className="h-7 w-6 sm:h-9 sm:w-7 lg:h-10 lg:w-8 object-contain"
+            />
+          </div>
+          <span className="text-xs sm:text-sm lg:text-base font-bold tracking-wide text-white truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]">
             Kaleidoskop Capaian Kinerja Kota Banjar 2026
           </span>
         </div>
-        <div className="flex items-center gap-2 text-[10px] sm:text-xs text-[#f0c869] shrink-0">
-          <span className="font-medium truncate max-w-[160px] sm:max-w-[240px]">
+        <div className="flex items-center gap-2 text-xs sm:text-sm lg:text-[15px] text-[#f4cf72] shrink-0 font-bold">
+          <span className="truncate max-w-[180px] sm:max-w-[280px] drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]">
             {scene.title}
           </span>
-          <span className="text-[#f5f3ee]/30 hidden sm:inline">·</span>
-          <span className="hidden sm:inline text-[#f5f3ee]/68 font-mono tabular-nums">
+          <span className="text-[#f5f3ee]/40 hidden sm:inline">·</span>
+          <span className="hidden sm:inline text-[#f5f3ee]/85 font-mono font-semibold tabular-nums">
             31 Des 2026
           </span>
         </div>
@@ -223,11 +229,11 @@ export function CinemaStage({
         className={`relative z-20 animate-scene-in flex flex-col justify-center ${
           showSubtitles
             ? isVertical
-              ? "h-[calc(100%-138px)] px-4 pb-2"
-              : "h-[calc(100%-118px)] sm:h-[calc(100%-128px)] px-5 sm:px-8 pb-2"
+              ? "h-[calc(100%-148px)] px-4 pb-2"
+              : "h-[calc(100%-134px)] sm:h-[calc(100%-146px)] px-4 sm:px-7 pb-1.5"
             : isVertical
-              ? "h-[calc(100%-70px)] px-4 pb-4"
-              : "h-[calc(100%-60px)] px-5 sm:px-8 pb-4"
+              ? "h-[calc(100%-78px)] px-4 pb-3"
+              : "h-[calc(100%-72px)] px-5 sm:px-7 pb-3"
         }`}
       >
         {/* SCENE 01: OPENING */}
@@ -254,40 +260,45 @@ export function CinemaStage({
                   isVertical ? "pt-6" : "col-span-7 h-full pb-2"
                 } ${activeTarget === "title" ? "translate-y-0 opacity-100 cue-ring-blink" : "opacity-90"}`}
               >
-                <div className="flex items-center gap-3 mb-3">
-                  <img
-                    src={ASSETS.lambangKota}
-                    alt="Lambang Kota Banjar"
-                    referrerPolicy="no-referrer"
-                    className="h-9 w-9 sm:h-11 sm:w-11 object-contain"
-                  />
-                  <div className="text-[10px] sm:text-xs text-[#f0c869] font-medium tracking-wide">
-                    Pemerintah Kota Banjar · Provinsi Jawa Barat
+                <div className="flex items-center gap-3.5 sm:gap-4 mb-3">
+                  <div className="flex items-center justify-center rounded-xl bg-white/95 p-1.5 shadow-[0_0_24px_rgba(248,225,166,0.45)] ring-2 ring-[#f0c869]/80 shrink-0">
+                    <img
+                      src={ASSETS.lambangKota}
+                      alt="Lambang Kota Banjar"
+                      referrerPolicy="no-referrer"
+                      className="h-11 w-9 sm:h-14 sm:w-11 lg:h-16 lg:w-13 object-contain"
+                    />
+                  </div>
+                  <div className="text-xs sm:text-sm lg:text-base text-[#f6d57a] font-bold tracking-wide leading-snug">
+                    Pemerintah Kota Banjar
+                    <span className="block text-xs sm:text-sm lg:text-base font-semibold text-[#f1ede2]">
+                      Provinsi Jawa Barat
+                    </span>
                   </div>
                 </div>
                 <h1
-                  className={`font-display font-extrabold tracking-tight text-white leading-[1.06] text-balance ${
-                    isVertical ? "text-3xl" : "text-2xl sm:text-4xl lg:text-5xl"
+                  className={`font-display font-extrabold tracking-tight text-white leading-[1.04] text-balance drop-shadow-[0_2px_10px_rgba(0,0,0,0.75)] ${
+                    isVertical ? "text-3xl" : "text-3xl sm:text-4xl lg:text-[3.35rem]"
                   }`}
                 >
                   Banjar Berdaya{" "}
                   <span className="text-gold-gradient">Bangun Masagi</span>
                 </h1>
-                <p className="mt-2.5 sm:mt-3.5 text-xs sm:text-sm text-[#e4e0d5]/90 max-w-lg leading-relaxed">
+                <p className="mt-2 sm:mt-3 text-xs sm:text-sm lg:text-base font-medium text-[#f1ede2] max-w-xl leading-snug">
                   Kaleidoskop capaian kinerja enam pilar pembangunan per 31 Desember 2026 — mewujudkan Kota Banjar maju, adil, sejahtera, agamis, dan inovatif.
                 </p>
 
-                <div className="mt-4 sm:mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-[#f5f3ee]/16 pt-3 text-xs sm:text-sm font-mono tabular-nums">
+                <div className="mt-3 sm:mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-[#f5f3ee]/24 pt-2.5 sm:pt-3 text-sm sm:text-base lg:text-lg font-mono tabular-nums">
                   <div>
-                    <span className="text-[#f0c869] font-bold">99,02%</span>
-                    <span className="ml-1.5 font-sans text-[#a6a39a] text-[11px]">
+                    <span className="text-[#f4cf72] font-extrabold">99,02%</span>
+                    <span className="ml-1.5 font-sans text-[#e4e0d5] text-xs sm:text-sm font-semibold">
                       Efektivitas Final
                     </span>
                   </div>
-                  <span className="text-[#f5f3ee]/20">·</span>
+                  <span className="text-[#f5f3ee]/35">·</span>
                   <div>
-                    <span className="text-white font-bold">Rp 82,90 M</span>
-                    <span className="ml-1.5 font-sans text-[#a6a39a] text-[11px]">
+                    <span className="text-white font-extrabold">Rp 82,90 M</span>
+                    <span className="ml-1.5 font-sans text-[#e4e0d5] text-xs sm:text-sm font-semibold">
                       Realisasi Anggaran
                     </span>
                   </div>
@@ -306,33 +317,33 @@ export function CinemaStage({
                     : "translate-y-2 opacity-85"
                 }`}
               >
-                <div className="relative flex items-end justify-center h-full w-full">
-                  <img
-                    src={ASSETS.walikota}
-                    alt="Wali Kota Banjar Ir. H. Sudarsono"
-                    referrerPolicy="no-referrer"
-                    className={`object-contain object-bottom drop-shadow-[0_12px_28px_rgba(0,0,0,0.88)] -mr-6 sm:-mr-10 ${
-                      isVertical ? "h-full" : "h-[94%]"
-                    }`}
-                  />
-                  <img
-                    src={ASSETS.wakilWalikota}
-                    alt="Wakil Wali Kota Banjar Dr. H. Supriana, M.Pd."
-                    referrerPolicy="no-referrer"
-                    className={`object-contain object-bottom drop-shadow-[0_12px_28px_rgba(0,0,0,0.88)] ${
-                      isVertical ? "h-[95%]" : "h-[90%]"
-                    }`}
-                  />
+                <div className="relative grid grid-cols-2 items-end justify-items-center h-full w-full pb-8 sm:pb-10">
+                  <div className="relative z-20 flex h-full w-full items-end justify-center overflow-visible">
+                    <img
+                      src={ASSETS.walikota}
+                      alt="Wali Kota Banjar Ir. H. Sudarsono"
+                      referrerPolicy="no-referrer"
+                      className="h-[98%] max-w-[118%] w-auto object-contain object-bottom translate-x-2.5 sm:translate-x-4 drop-shadow-[0_14px_30px_rgba(0,0,0,0.92)]"
+                    />
+                  </div>
+                  <div className="relative z-10 flex h-full w-full items-end justify-center overflow-visible">
+                    <img
+                      src={ASSETS.wakilWalikota}
+                      alt="Wakil Wali Kota Banjar Dr. H. Supriana, M.Pd."
+                      referrerPolicy="no-referrer"
+                      className="h-[96%] max-w-[116%] w-auto object-contain object-bottom scale-[1.016] origin-bottom -translate-x-1.5 sm:-translate-x-2.5 drop-shadow-[0_10px_24px_rgba(0,0,0,0.85)]"
+                    />
+                  </div>
                 </div>
                 <div
-                  className={`absolute bottom-2 inset-x-1.5 text-center bg-[#08080a]/88 backdrop-blur-sm border rounded-md py-1 px-2 text-[9px] sm:text-[10px] leading-tight text-[#f5f3ee] transition-all ${
+                  className={`absolute z-30 bottom-1.5 inset-x-0.5 text-center bg-[#08080a]/92 backdrop-blur-sm border rounded-lg py-1.5 px-3 text-xs sm:text-[13.5px] font-semibold leading-snug text-[#ffffff] transition-all ${
                     activeTarget === "leaders"
                       ? "border-[#f0c869] shadow-[0_0_16px_rgba(212,166,74,0.45)]"
-                      : "border-[#d4a64a]/35"
+                      : "border-[#d4a64a]/50"
                   }`}
                 >
-                  Wali Kota <span className="font-semibold text-[#f8e1a6]">Ir. H. Sudarsono</span> &amp; Wakil Wali Kota{" "}
-                  <span className="font-semibold text-[#f8e1a6]">Dr. H. Supriana, M.Pd.</span>
+                  Wali Kota <span className="font-bold text-[#f8e1a6]">Ir. H. Sudarsono</span> &amp; Wakil Wali Kota{" "}
+                  <span className="font-bold text-[#f8e1a6]">Dr. H. Supriana, M.Pd.</span>
                 </div>
               </div>
             </div>
@@ -364,18 +375,18 @@ export function CinemaStage({
             />
             <div className="relative z-10 flex flex-wrap items-end justify-between gap-2">
               <div>
-                <div className="text-[10px] sm:text-xs font-medium text-[#f0c869]">
+                <div className="text-xs sm:text-sm font-bold text-[#f0c869]">
                   Perbandingan Tahunan · 2025 ke 2026
                 </div>
                 <h2
-                  className={`font-display font-bold tracking-tight text-white leading-tight ${
-                    isVertical ? "text-xl mt-0.5" : "text-xl sm:text-3xl mt-0.5"
+                  className={`font-display font-extrabold tracking-tight text-white leading-tight ${
+                    isVertical ? "text-2xl mt-0.5" : "text-2xl sm:text-3xl lg:text-4xl mt-0.5"
                   }`}
                 >
                   Indikator Makro Kota Banjar
                 </h2>
               </div>
-              <div className="flex items-center gap-3 text-[10px] text-[#a6a39a]">
+              <div className="flex items-center gap-3.5 text-xs sm:text-sm font-semibold text-[#d4d0c5]">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-sm bg-[#f5f3ee]/30" />
                   2025
@@ -442,7 +453,7 @@ export function CinemaStage({
                   >
                     <div>
                       <div className="flex items-start justify-between gap-2 min-h-[2rem]">
-                        <span className="text-[10px] sm:text-[11px] font-medium text-[#c7c3b8] leading-tight">
+                        <span className="text-xs sm:text-sm font-bold text-[#e4e0d5] leading-snug">
                           {m.shortLabel}
                         </span>
                         <Icon
@@ -452,13 +463,13 @@ export function CinemaStage({
                       </div>
                       <div
                         className={`mt-1 font-mono font-bold tabular-nums leading-none ${
-                          isVertical ? "text-xl" : "text-2xl sm:text-3xl"
+                          isVertical ? "text-2xl" : "text-2xl sm:text-3xl lg:text-4xl"
                         } ${isActive ? "text-gold-gradient" : "text-white"}`}
                       >
                         {formatted}
                       </div>
                       <div
-                        className="mt-1 text-[10px] font-mono tabular-nums font-semibold"
+                        className="mt-1 text-xs sm:text-sm font-mono tabular-nums font-bold"
                         style={{ color: m.accentHex }}
                       >
                         {m.deltaLabel}
@@ -468,7 +479,7 @@ export function CinemaStage({
                     {/* Visual comparative vertical bar chart (2025 vs 2026) */}
                     <div className="mt-3 flex items-end justify-center gap-3 h-14 sm:h-16 border-b border-[#f5f3ee]/15 pb-0.5 px-2">
                       <div className="flex flex-col items-center gap-1 flex-1 h-full justify-end">
-                        <span className="text-[9px] font-mono text-[#a6a39a] tabular-nums">
+                        <span className="text-xs sm:text-sm font-mono font-bold text-[#e4e0d5] tabular-nums">
                           {m.value2025.toFixed(2).replace(".", ",")}
                         </span>
                         <div
@@ -478,7 +489,7 @@ export function CinemaStage({
                       </div>
                       <div className="flex flex-col items-center gap-1 flex-1 h-full justify-end">
                         <span
-                          className="text-[9px] font-mono font-semibold tabular-nums"
+                          className="text-xs sm:text-sm font-mono font-extrabold tabular-nums"
                           style={{ color: isActive ? "#f2cf78" : "#fff" }}
                         >
                           {m.value2026.toFixed(2).replace(".", ",")}
@@ -498,7 +509,7 @@ export function CinemaStage({
                       </div>
                     </div>
 
-                    <div className="mt-1 flex justify-around text-[9px] text-[#a6a39a]">
+                    <div className="mt-1 flex justify-around text-xs sm:text-sm font-bold text-[#e4e0d5]">
                       <span>2025</span>
                       <span>2026</span>
                     </div>
@@ -507,7 +518,7 @@ export function CinemaStage({
               })}
             </div>
 
-            <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-t border-[#f5f3ee]/12 pt-2 text-[10px] sm:text-xs text-[#a6a39a]">
+            <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-t border-[#f5f3ee]/18 pt-2 text-xs sm:text-sm font-medium text-[#d4d0c5]">
               <span>
                 Efektivitas Program Berdaya:{" "}
                 <strong className="font-mono text-[#f0c869] tabular-nums">98,94%</strong> (2025) →{" "}
@@ -524,17 +535,17 @@ export function CinemaStage({
         {scene.kind === "pillars-grid" && (
           <div className="relative flex h-full flex-col justify-center gap-3 sm:gap-4 px-1 sm:px-3">
             <div>
-              <div className="text-[10px] sm:text-xs font-medium text-[#f0c869]">
+              <div className="text-xs sm:text-sm font-bold text-[#f0c869]">
                 Arsitektur Program Prioritas Kota Banjar
               </div>
               <h2
-                className={`font-display font-bold tracking-tight text-white leading-tight ${
-                  isVertical ? "text-xl mt-0.5" : "text-xl sm:text-3xl mt-0.5"
+                className={`font-display font-extrabold tracking-tight text-white leading-tight ${
+                  isVertical ? "text-2xl mt-0.5" : "text-2xl sm:text-3xl lg:text-4xl mt-0.5"
                 }`}
               >
                 Enam Pilar Program Berdaya
               </h2>
-              <p className="mt-1 text-[11px] sm:text-xs text-[#c7c3b8] max-w-2xl">
+              <p className="mt-1 text-xs sm:text-sm font-medium text-[#e4e0d5] max-w-3xl">
                 Keenam pilar terpadu yang menyentuh langsung kebutuhan utama masyarakat di empat kecamatan.
               </p>
             </div>
@@ -566,16 +577,16 @@ export function CinemaStage({
                       boxShadow: isActive ? `0 0 30px ${p.accentHex}66` : undefined,
                     }}
                   >
-                    <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums">
+                    <div className="flex items-center justify-between gap-2 text-xs sm:text-sm font-mono font-bold tabular-nums">
                       <span style={{ color: p.accentHex }}>Program {p.number}</span>
                       <span className="text-[#f5f3ee]/80">
                         {p.kinerjaFinal.toFixed(2).replace(".", ",")}%
                       </span>
                     </div>
-                    <div className="mt-1 font-display font-bold text-sm sm:text-base text-white">
+                    <div className="mt-1 font-display font-extrabold text-base sm:text-xl text-white leading-tight">
                       {p.name}
                     </div>
-                    <div className="mt-0.5 text-[10px] sm:text-[11px] text-[#a6a39a] leading-snug line-clamp-2">
+                    <div className="mt-0.5 text-xs sm:text-sm font-medium text-[#d4d0c5] leading-snug line-clamp-2">
                       {p.tagline}
                     </div>
                     <div className="mt-2.5 h-1.5 w-full rounded-full bg-[#f5f3ee]/10 overflow-hidden">
@@ -587,7 +598,7 @@ export function CinemaStage({
                         }}
                       />
                     </div>
-                    <div className="mt-1 text-[9.5px] font-mono text-[#a6a39a] tabular-nums">
+                    <div className="mt-1 text-xs font-mono font-bold text-[#e4e0d5] tabular-nums">
                       {p.anggaranFinalShort}
                     </div>
                   </button>
@@ -633,7 +644,7 @@ export function CinemaStage({
                   size={isVertical ? 192 : 238}
                   isFinalLit={sceneProgress >= scene05CueStarts.finalStart}
                 />
-                <div className="mt-2 flex items-center gap-3 text-[10px] text-[#a6a39a]">
+                <div className="mt-2 flex items-center gap-3 text-xs sm:text-sm font-semibold text-[#e4e0d5]">
                   <span className="inline-flex items-center gap-1.5">
                     <span className="inline-block h-2 w-0.5 bg-[#fb7185]" />
                     Batas 24 Nov: 95,60%
@@ -645,12 +656,12 @@ export function CinemaStage({
 
               <div className={`space-y-3 sm:space-y-4 ${isVertical ? "" : "col-span-7"}`}>
                 <div>
-                  <div className="text-[10px] sm:text-xs font-medium text-[#f0c869]">
+                  <div className="text-xs sm:text-sm font-bold text-[#f0c869]">
                     Rekonsiliasi Resmi · Per 31 Desember 2026
                   </div>
                   <h2
-                    className={`font-display font-bold text-white leading-tight mt-0.5 ${
-                      isVertical ? "text-xl" : "text-2xl sm:text-3xl"
+                    className={`font-display font-extrabold text-white leading-tight mt-0.5 ${
+                      isVertical ? "text-2xl" : "text-2xl sm:text-3xl lg:text-4xl"
                     }`}
                   >
                     Realisasi Anggaran 6 Pilar
@@ -667,14 +678,14 @@ export function CinemaStage({
                         : "bg-[#101015]/82 border-[#f5f3ee]/14"
                   }`}
                 >
-                  <div className="text-[10px] sm:text-xs text-[#a6a39a]">
+                  <div className="text-xs sm:text-sm font-semibold text-[#e4e0d5]">
                     {sceneProgress < scene05CueStarts.deltaStart
                       ? "Realisasi Sementara per 24 November 2026"
                       : "Total Realisasi Final (Cocok 100% Jumlah 6 Pilar)"}
                   </div>
                   <div
                     className={`mt-1 font-mono font-bold tabular-nums text-gold-gradient tracking-tight ${
-                      isVertical ? "text-xl" : "text-xl sm:text-3xl"
+                      isVertical ? "text-2xl" : "text-2xl sm:text-3xl lg:text-4xl"
                     }`}
                   >
                     {formatRupiahFull(rupiahDisplayValue)}
@@ -699,7 +710,7 @@ export function CinemaStage({
                       title="Posisi 24 Nov 2026 (Rp 51,41 M)"
                     />
                   </div>
-                  <div className="mt-1 flex justify-between text-[9.5px] font-mono text-[#a6a39a] tabular-nums">
+                  <div className="mt-1 flex justify-between text-xs font-mono font-bold text-[#d4d0c5] tabular-nums">
                     <span>Rp 0</span>
                     <span className="text-[#fb7185]">24 Nov: Rp 51,41 M</span>
                     <span className="text-[#f0c869]">31 Des: Rp 82,90 M</span>
@@ -717,11 +728,11 @@ export function CinemaStage({
                         : "border-[#f5f3ee]/10 bg-[#101015]/75 opacity-80"
                     }`}
                   >
-                    <div className="text-[10px] text-[#a6a39a]">Snapshot Video 24 Nov</div>
-                    <div className="mt-0.5 font-mono font-semibold text-sm sm:text-base text-white tabular-nums">
+                    <div className="text-xs sm:text-sm font-semibold text-[#e4e0d5]">Snapshot Video 24 Nov</div>
+                    <div className="mt-0.5 font-mono font-extrabold text-lg sm:text-2xl text-white tabular-nums">
                       Rp 51,41 M
                     </div>
-                    <div className="text-[10px] font-mono text-[#fb7185] tabular-nums">
+                    <div className="text-xs sm:text-sm font-mono font-bold text-[#fb7185] tabular-nums">
                       Kinerja 95,60%
                     </div>
                   </div>
@@ -734,11 +745,11 @@ export function CinemaStage({
                         : "border-[#f5f3ee]/10 bg-[#101015]/75 opacity-80"
                     }`}
                   >
-                    <div className="text-[10px] text-[#a6a39a]">Akselerasi Akhir Tahun</div>
-                    <div className="mt-0.5 font-mono font-semibold text-sm sm:text-base text-[#10b981] tabular-nums">
+                    <div className="text-xs sm:text-sm font-semibold text-[#e4e0d5]">Akselerasi Akhir Tahun</div>
+                    <div className="mt-0.5 font-mono font-extrabold text-lg sm:text-2xl text-[#10b981] tabular-nums">
                       +Rp 31,49 M
                     </div>
-                    <div className="text-[10px] font-mono text-[#f5f3ee]/85 tabular-nums">
+                    <div className="text-xs sm:text-sm font-mono font-bold text-[#f5f3ee] tabular-nums">
                       +3,42 poin kinerja
                     </div>
                   </div>
@@ -752,7 +763,7 @@ export function CinemaStage({
         {scene.kind === "pillar-detail" && pillar && (
           <div
             className={`relative grid h-full w-full items-stretch gap-3 sm:gap-5 ${
-              isVertical ? "grid-cols-1" : "grid-cols-12"
+              isVertical ? "grid-cols-1" : "grid-cols-[46fr_54fr]"
             }`}
           >
             {/* Left authentic field photo frame + dedicated below-photo spotlight card (zero faces covered!) */}
@@ -760,7 +771,7 @@ export function CinemaStage({
               data-pointer-target="intervensi"
               data-pointer-align="corner"
               className={`relative flex flex-col overflow-hidden rounded-xl border bg-[#0d0d12] transition-all duration-300 ${
-                isVertical ? "h-[33%]" : "col-span-5 h-full"
+                isVertical ? "h-[36%]" : "h-full"
               } ${
                 activeTarget === "intervensi"
                   ? "border-2 cue-ring-blink"
@@ -772,36 +783,27 @@ export function CinemaStage({
                   activeTarget === "intervensi" ? `0 0 34px ${pillar.accentHex}70` : undefined,
               }}
             >
-              {/* Clean landscape photo frame: preserves every person & hides tiny right-edge IG arrow */}
+              {/* Expanded full-bleed landscape photo with slight gentle edge crop (zero bars, face-safe) */}
               <div className="relative flex-1 min-h-0 w-full overflow-hidden bg-[#09090d]">
-                <img
-                  src={pillar.photo}
-                  alt=""
-                  aria-hidden="true"
-                  referrerPolicy="no-referrer"
-                  className="pointer-events-none absolute inset-0 h-full w-full object-cover blur-xl opacity-35 scale-110"
-                />
                 <img
                   src={pillar.photo}
                   alt={pillar.name}
                   referrerPolicy="no-referrer"
-                  className={`relative z-10 h-full w-full transition-transform duration-700 ${
-                    pillar.photoCropRightPct ? "object-cover object-top" : "object-contain object-center"
-                  }`}
+                  className="h-full w-full object-cover object-[50%_22%] transition-transform duration-700"
                   style={
                     pillar.photoCropRightPct
                       ? {
-                          transform: `scale(${(100 / (100 - pillar.photoCropRightPct)).toFixed(3)})`,
-                          transformOrigin: "left top",
+                          transform: `scale(${(100 / (100 - pillar.photoCropRightPct) + 0.01).toFixed(3)})`,
+                          transformOrigin: "left 22%",
                         }
                       : undefined
                   }
                 />
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-10 bg-gradient-to-t from-[#0d0d12] to-transparent" />
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-8 bg-gradient-to-t from-[#0d0d12]/90 to-transparent" />
               </div>
 
               {/* Dedicated spotlight & caption dock BELOW the photo (never covers any face) */}
-              <div className="relative z-20 shrink-0 border-t border-[#f5f3ee]/10 bg-[#0d0d12] px-3 py-2 sm:py-2.5 space-y-1.5">
+              <div className="relative z-20 shrink-0 border-t border-[#f5f3ee]/14 bg-[#0d0d12] px-3 py-2 space-y-1.5">
                 {activeActivity ? (
                   <div
                     className="rounded-lg border px-2.5 py-1.5 bg-[#12121a] transition-all duration-300"
@@ -810,7 +812,7 @@ export function CinemaStage({
                       boxShadow: `0 0 18px ${pillar.accentHex}38`,
                     }}
                   >
-                    <div className="flex items-center justify-between gap-2 text-[9px] sm:text-[9.5px] font-mono">
+                    <div className="flex items-center justify-between gap-2 text-xs sm:text-[13px] font-mono font-extrabold">
                       <span className="font-bold" style={{ color: pillar.accentHex }}>
                         Poin {activeActivity.no} Disorot
                       </span>
@@ -818,7 +820,7 @@ export function CinemaStage({
                         {activeActivity.budgetFormatted}
                       </span>
                     </div>
-                    <div className="mt-0.5 text-[10.5px] sm:text-xs font-semibold text-white leading-snug line-clamp-1">
+                    <div className="mt-0.5 text-sm sm:text-base font-extrabold text-white leading-snug line-clamp-1">
                       {activeActivity.title}
                     </div>
                     <div className="mt-1 flex items-center gap-2">
@@ -834,7 +836,7 @@ export function CinemaStage({
                           }}
                         />
                       </div>
-                      <span className="text-[8.5px] sm:text-[9px] font-mono text-[#e4e0d5] tabular-nums shrink-0">
+                      <span className="text-xs sm:text-[13px] font-mono font-bold text-[#f5f3ee] tabular-nums shrink-0">
                         {activeActivity.volume}
                       </span>
                     </div>
@@ -852,15 +854,15 @@ export function CinemaStage({
                     }}
                   >
                     <div
-                      className="text-[9px] font-mono font-bold uppercase tracking-wider"
+                      className="text-xs font-mono font-extrabold uppercase tracking-wider"
                       style={{ color: pillar.accentHex }}
                     >
-                      Intervensi Berdaya
+                      Intervensi {pillar.name}
                     </div>
-                    <div className="mt-0.5 text-[11px] font-semibold text-white leading-snug line-clamp-1">
+                    <div className="mt-0.5 text-sm sm:text-base font-extrabold text-white leading-snug line-clamp-1">
                       {pillar.tagline}
                     </div>
-                    <div className="mt-0.5 text-[9.5px] text-[#c7c3b8] line-clamp-1">
+                    <div className="mt-0.5 text-xs sm:text-[13px] font-semibold text-[#f1ede2] line-clamp-1">
                       {pillar.focusTags.join(" · ")}
                     </div>
                   </div>
@@ -868,13 +870,13 @@ export function CinemaStage({
 
                 <div className="flex flex-col gap-0.5">
                   <span
-                    className="font-mono text-[9.5px] font-semibold tabular-nums truncate"
+                    className="font-mono text-xs sm:text-[13px] font-bold tabular-nums truncate"
                     style={{ color: pillar.accentHex }}
                   >
                     Pilar {pillar.number} / 06 · {pillar.opd.slice(0, 3).join(", ")}
                     {pillar.opd.length > 3 ? ` +${pillar.opd.length - 3} OPD` : ""}
                   </span>
-                  <span className="text-[9.5px] sm:text-[10.5px] text-[#e4e0d5]/90 leading-snug line-clamp-2">
+                  <span className="text-xs sm:text-[13.5px] font-semibold text-white leading-snug line-clamp-2">
                     {pillar.photoCaption}
                   </span>
                 </div>
@@ -884,14 +886,14 @@ export function CinemaStage({
             {/* Right data panel */}
             <div
               className={`flex flex-col justify-between gap-2 min-w-0 ${
-                isVertical ? "h-[64%]" : "col-span-7 h-full py-0.5"
+                isVertical ? "h-[61%]" : "h-full py-0.5"
               }`}
             >
               <div>
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div
-                      className="text-[10px] sm:text-xs font-medium"
+                      className="text-xs sm:text-sm font-bold"
                       style={{ color: pillar.accentHex }}
                     >
                       Program Berdaya 2026 · Serapan Anggaran{" "}
@@ -899,15 +901,15 @@ export function CinemaStage({
                     </div>
                     <h2
                       className={`font-display font-extrabold text-white tracking-tight leading-tight ${
-                        isVertical ? "text-xl" : "text-2xl sm:text-3xl"
+                        isVertical ? "text-2xl" : "text-2xl sm:text-3xl lg:text-4xl"
                       }`}
                     >
                       {pillar.name}
                     </h2>
                   </div>
                   <div className="text-right shrink-0">
-                    <div className="text-[10px] text-[#a6a39a]">Realisasi Final</div>
-                    <div className="font-mono font-bold tabular-nums text-xs sm:text-base text-gold-gradient">
+                    <div className="text-xs font-semibold text-[#d4d0c5]">Realisasi Final</div>
+                    <div className="font-mono font-extrabold tabular-nums text-sm sm:text-lg lg:text-xl text-gold-gradient">
                       {pillar.anggaranFinalShort}
                     </div>
                   </div>
@@ -924,11 +926,11 @@ export function CinemaStage({
                   }`}
                 >
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-[10px] sm:text-xs text-[#c7c3b8]">
+                    <span className="text-xs sm:text-sm font-semibold text-[#e4e0d5]">
                       Capaian Kinerja 31 Des 2026
                     </span>
                     <span
-                      className="font-mono font-bold tabular-nums text-lg sm:text-2xl leading-none"
+                      className="font-mono font-extrabold tabular-nums text-xl sm:text-3xl leading-none"
                       style={{ color: pillar.accentHex }}
                     >
                       {(pillar.kinerjaFinal * easeOutCubic(Math.min(1, sceneProgress * 1.65)))
@@ -954,7 +956,7 @@ export function CinemaStage({
                       title={`Snapshot 24 Nov 2026: ${pillar.kinerjaNov24}%`}
                     />
                   </div>
-                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[9.5px] sm:text-[10.5px] font-mono tabular-nums text-[#a6a39a]">
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs sm:text-[13px] font-mono font-bold tabular-nums text-[#f1ede2]">
                     <span>Tepat: {pillar.anggaranFinalFormatted}</span>
                     <span className="text-[#fb7185]">
                       24 Nov: {pillar.kinerjaNov24.toFixed(2).replace(".", ",")}% ·{" "}
@@ -966,7 +968,7 @@ export function CinemaStage({
 
               {/* Activity breakdown grid */}
               <div className="min-h-0 flex-1 overflow-hidden">
-                <div className="mb-1 flex items-center justify-between text-[10px] text-[#a6a39a]">
+                <div className="mb-1 flex items-center justify-between text-xs sm:text-[13px] font-bold text-[#f1ede2]">
                   <span>Rincian Kegiatan Unggulan (Laporan Final)</span>
                   <span className="font-mono text-[#f5f3ee]/70 hidden sm:inline">
                     IKU: {pillar.ikuName.length > 34 ? pillar.ikuName.slice(0, 34) + "…" : pillar.ikuName}
@@ -986,7 +988,7 @@ export function CinemaStage({
                           if (cue && onJumpCueRatio) onJumpCueRatio(cue.startRatio + 0.01);
                         }}
                         className={`cursor-pointer rounded-md border transition-all duration-300 ${
-                          isVertical ? "px-1.5 py-1" : "px-2 py-1.5"
+                          isVertical ? "px-1.5 py-1" : "px-2 py-1"
                         } ${
                           isSpotlit
                             ? "bg-[#222230] cue-blink z-10 shadow-lg"
@@ -999,18 +1001,18 @@ export function CinemaStage({
                       >
                         <div className="flex items-start gap-1.5 min-w-0">
                           <span
-                            className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-[9.5px] font-mono font-extrabold leading-none transition-colors ${
+                            className={`mt-0.5 inline-flex h-5 w-5 sm:h-6 sm:w-6 shrink-0 items-center justify-center rounded text-xs sm:text-[13px] font-mono font-extrabold leading-none transition-colors ${
                               isSpotlit ? "text-[#08080a]" : "bg-[#f5f3ee]/14 text-[#f5f3ee]"
                             }`}
                             style={{ backgroundColor: isSpotlit ? pillar.accentHex : undefined }}
                           >
                             {act.no}
                           </span>
-                          <span className="text-[9.5px] sm:text-[10.5px] font-medium text-white leading-tight line-clamp-2">
+                          <span className="text-xs sm:text-[13.5px] font-bold text-white leading-tight line-clamp-2">
                             {act.title}
                           </span>
                         </div>
-                        <div className="mt-0.5 flex items-center justify-between gap-1 text-[9px] font-mono tabular-nums text-[#a6a39a]">
+                        <div className="mt-0.5 flex items-center justify-between gap-1 text-[11.5px] sm:text-xs font-mono font-bold tabular-nums text-[#f5f3ee]">
                           <span
                             className="truncate"
                             style={{ color: isSpotlit ? pillar.accentHex : undefined }}
@@ -1025,7 +1027,7 @@ export function CinemaStage({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-[#f5f3ee]/10 pt-1.5 text-[9.5px] sm:text-[10px] text-[#a6a39a]">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-[#f5f3ee]/16 pt-1 text-xs sm:text-[13px] font-semibold text-[#f1ede2]">
                 <span className="truncate">
                   OPD: <span className="text-[#e4e0d5]">{pillar.opd.join(" · ")}</span>
                 </span>
@@ -1050,66 +1052,68 @@ export function CinemaStage({
 
             <div className="relative z-10 flex flex-col items-center text-center max-w-2xl px-4">
               <div
-                className={`flex items-center justify-center gap-4 mb-3 transition-all ${
+                className={`flex items-center justify-center gap-5 mb-3 transition-all ${
                   activeTarget === "tagline" ? "cue-blink" : ""
                 }`}
               >
-                <img
-                  src={ASSETS.lambangKota}
-                  alt="Lambang Kota Banjar"
-                  referrerPolicy="no-referrer"
-                  className="h-11 w-11 sm:h-14 sm:w-14 object-contain"
-                />
+                <div className="flex items-center justify-center rounded-xl bg-white/95 p-2 shadow-[0_0_28px_rgba(248,225,166,0.48)] ring-2 ring-[#f0c869]/80">
+                  <img
+                    src={ASSETS.lambangKota}
+                    alt="Lambang Kota Banjar"
+                    referrerPolicy="no-referrer"
+                    className="h-14 w-11 sm:h-20 sm:w-16 object-contain"
+                  />
+                </div>
                 <img
                   src={ASSETS.logoBerdaya}
                   alt="Logo Banjar Berdaya Bangun Masagi"
                   referrerPolicy="no-referrer"
-                  className="h-10 sm:h-12 object-contain brightness-110"
+                  className="h-12 sm:h-16 object-contain brightness-115 drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)]"
                 />
               </div>
 
               <h2
                 data-pointer-target="tagline"
                 data-pointer-align="top"
-                className={`font-display font-extrabold tracking-tight text-white leading-tight text-balance ${
-                  isVertical ? "text-2xl" : "text-3xl sm:text-5xl"
+                className={`font-display font-extrabold tracking-tight text-white leading-tight text-balance drop-shadow-[0_2px_10px_rgba(0,0,0,0.75)] ${
+                  isVertical ? "text-3xl" : "text-3xl sm:text-5xl lg:text-[3.5rem]"
                 } ${activeTarget === "tagline" ? "cue-blink" : ""}`}
               >
                 Banjar Berdaya,{" "}
                 <span className="text-gold-gradient">Bangun Masagi</span>
               </h2>
-              <p className="mt-2 sm:mt-3 text-xs sm:text-sm text-[#e4e0d5]/92 leading-relaxed max-w-xl">
+              <p className="mt-2 sm:mt-3 text-sm sm:text-base lg:text-lg font-medium text-[#f1ede2] leading-snug max-w-2xl">
                 Sinergi Pemerintah dan Masyarakat Kota Banjar di Provinsi Jawa Barat untuk melanjutkan pemulihan dan pembangunan berkelanjutan.
               </p>
 
               <div
                 data-pointer-target="summary"
                 data-pointer-align="center"
-                className={`mt-5 grid grid-cols-3 gap-3 sm:gap-5 w-full border-y border-[#d4a64a]/32 py-3 font-mono tabular-nums transition-all ${
-                  activeTarget === "summary" ? "cue-ring-blink bg-[#d4a64a]/8 rounded-md px-2" : ""
+                className={`mt-4 grid grid-cols-3 gap-3 sm:gap-5 w-full border-y border-[#d4a64a]/45 py-3 font-mono tabular-nums transition-all ${
+                  activeTarget === "summary" ? "cue-ring-blink bg-[#d4a64a]/10 rounded-md px-2" : ""
                 }`}
               >
                 <div>
-                  <div className="text-base sm:text-2xl font-bold text-gold-gradient">99,02%</div>
-                  <div className="text-[9.5px] sm:text-[11px] font-sans text-[#a6a39a]">
+                  <div className="text-xl sm:text-3xl font-extrabold text-gold-gradient">99,02%</div>
+                  <div className="text-xs sm:text-sm font-sans font-semibold text-[#e4e0d5]">
                     Efektivitas Final
                   </div>
                 </div>
                 <div>
-                  <div className="text-base sm:text-2xl font-bold text-white">Rp 82,90 M</div>
-                  <div className="text-[9.5px] sm:text-[11px] font-sans text-[#a6a39a]">
+                  <div className="text-xl sm:text-3xl font-extrabold text-white">Rp 82,90 M</div>
+                  <div className="text-xs sm:text-sm font-sans font-semibold text-[#e4e0d5]">
                     Realisasi 6 Pilar
                   </div>
                 </div>
                 <div>
-                  <div className="text-base sm:text-2xl font-bold text-[#10b981]">76,25</div>
-                  <div className="text-[9.5px] sm:text-[11px] font-sans text-[#a6a39a]">
+                  <div className="text-xl sm:text-3xl font-extrabold text-[#10b981]">76,25</div>
+                  <div className="text-xs sm:text-sm font-sans font-semibold text-[#e4e0d5]">
                     IPM Kota Banjar
                   </div>
                 </div>
               </div>
 
-              <div className="mt-3 flex items-center gap-2 text-[10px] sm:text-xs text-[#c7c3b8]">
+              <div className="mt-2.5 flex items-center gap-2 text-xs sm:text-sm font-medium text-[#e4e0d5]">
                 <span>Sinergi Pemerintah dan Masyarakat Kota Banjar di Provinsi Jawa Barat · 31 Desember 2026</span>
               </div>
             </div>
@@ -1131,7 +1135,7 @@ export function CinemaStage({
       {showSubtitles && (
         <div className="absolute bottom-0 inset-x-0 z-30 bg-gradient-to-t from-[#060608]/96 via-[#060608]/90 to-transparent px-4 sm:px-6 pt-3 pb-2.5">
           {resolvedCues.length > 0 && (
-            <div className="mb-1 flex items-center justify-center gap-x-2.5 gap-y-0.5 text-[9.5px] sm:text-[10px] overflow-x-auto">
+            <div className="mb-1 flex items-center justify-center gap-x-3 gap-y-0.5 text-xs sm:text-[13px] font-bold overflow-x-auto">
               {resolvedCues.map((cue) => {
                 const isCurrent = activeCue?.id === cue.id;
                 return (
@@ -1154,8 +1158,8 @@ export function CinemaStage({
           )}
 
           <p
-            className={`text-center font-medium leading-snug tracking-wide min-h-[1.5em] ${
-              isVertical ? "text-xs" : "text-xs sm:text-sm"
+            className={`text-center font-bold leading-snug tracking-wide min-h-[1.5em] drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)] ${
+              isVertical ? "text-sm" : "text-sm sm:text-lg lg:text-xl"
             }`}
           >
             {activeSubtitle.words.map((word, idx) => (
