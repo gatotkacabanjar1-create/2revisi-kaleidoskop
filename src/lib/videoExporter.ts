@@ -978,22 +978,25 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
         ctx.textAlign = "left";
         ctx.font = `700 15px "JetBrains Mono", monospace`;
         ctx.fillStyle = p.accentHex;
-        ctx.fillText(`Program ${p.number}`, cx + 18, cy + 28);
+        ctx.fillText(`Program ${p.number}`, cx + 18, cy + 26);
 
         ctx.textAlign = "right";
         ctx.fillStyle = "#ffffff";
-        ctx.fillText(`${p.kinerjaFinal.toFixed(2).replace(".", ",")}%`, cx + cardW - 18, cy + 28);
+        ctx.fillText(`${p.kinerjaFinal.toFixed(2).replace(".", ",")}%`, cx + cardW - 18, cy + 26);
 
         ctx.textAlign = "left";
-        ctx.font = `800 26px "Plus Jakarta Sans", sans-serif`;
+        ctx.font = `800 25px "Plus Jakarta Sans", sans-serif`;
         ctx.fillStyle = "#ffffff";
-        ctx.fillText(p.name, cx + 18, cy + 68);
+        ctx.fillText(p.name, cx + 18, cy + 60, cardW - 36);
 
-        ctx.font = `500 15.5px "DM Sans", sans-serif`;
+        ctx.font = `500 15px "DM Sans", sans-serif`;
         ctx.fillStyle = "#e4e0d5";
-        ctx.fillText(p.tagline, cx + 18, cy + 102, cardW - 36);
+        const tagLines = wrapText(ctx, p.tagline, cardW - 36).slice(0, 2);
+        tagLines.forEach((tl, ti) => {
+          ctx.fillText(tl, cx + 18, cy + 88 + ti * 19);
+        });
 
-        const barY = cy + cardH - 38;
+        const barY = cy + cardH - 36;
         ctx.fillStyle = "rgba(245,243,238,0.12)";
         roundRectPath(ctx, cx + 16, barY, cardW - 32, 8, 4);
         ctx.fill();
@@ -1008,9 +1011,9 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
         );
         ctx.fill();
 
-        ctx.font = `700 15.5px "JetBrains Mono", monospace`;
+        ctx.font = `700 15px "JetBrains Mono", monospace`;
         ctx.fillStyle = "#f5f3ee";
-        ctx.fillText(p.anggaranFinalShort, cx + 18, cy + cardH - 16);
+        ctx.fillText(p.anggaranFinalShort, cx + 18, cy + cardH - 14);
       });
     }
 
@@ -1283,7 +1286,7 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
         ctx.clip();
         ctx.fillStyle = "#09090d";
         ctx.fillRect(photoRect.x, photoRect.y, photoRect.w, imgBoxH);
-        // Expanded full-bleed cover crop (slight gentle edge crop, top-biased for face safety, zero bars)
+        // Normalized photo draw: blurred ambient backdrop + contain for wide photos or clean face-safe cover crop
         if (pImg && pImg.complete && pImg.naturalWidth > 0) {
           const keepRatio = pillar.photoCropRightPct
             ? (100 - pillar.photoCropRightPct) / 100
@@ -1292,17 +1295,46 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
           const sh = pImg.naturalHeight;
           const srcRatio = sw / sh;
           const boxRatio = photoRect.w / imgBoxH;
+
+          // Subtle ambient backdrop so wide photos have zero stark black bars
+          ctx.save();
+          ctx.globalAlpha = 0.28;
+          ctx.filter = "blur(14px)";
+          const bgScale = Math.max(photoRect.w / pImg.naturalWidth, imgBoxH / pImg.naturalHeight) * 1.1;
+          const bw = pImg.naturalWidth * bgScale;
+          const bh = pImg.naturalHeight * bgScale;
+          ctx.drawImage(
+            pImg,
+            photoRect.x + (photoRect.w - bw) / 2,
+            photoRect.y + (imgBoxH - bh) / 2,
+            bw,
+            bh
+          );
+          ctx.restore();
+
+          const useContain = pillar.photoFit === "contain";
           let dw = photoRect.w;
           let dh = imgBoxH;
-          if (srcRatio > boxRatio) {
-            dh = imgBoxH;
-            dw = dh * srcRatio;
+          if (useContain) {
+            if (srcRatio > boxRatio) {
+              dw = photoRect.w;
+              dh = dw / srcRatio;
+            } else {
+              dh = imgBoxH;
+              dw = dh * srcRatio;
+            }
           } else {
-            dw = photoRect.w;
-            dh = dw / srcRatio;
+            if (srcRatio > boxRatio) {
+              dh = imgBoxH;
+              dw = dh * srcRatio;
+            } else {
+              dw = photoRect.w;
+              dh = dw / srcRatio;
+            }
           }
           const dx = photoRect.x + (photoRect.w - dw) / 2;
-          const dy = photoRect.y + (imgBoxH - dh) * 0.22;
+          const focusY = pillar.id === "tahan" ? 0.35 : useContain ? 0.5 : 0.18;
+          const dy = photoRect.y + (imgBoxH - dh) * focusY;
           ctx.drawImage(pImg, 0, 0, sw, sh, dx, dy, dw, dh);
         }
         const pgFade = ctx.createLinearGradient(0, photoRect.y + imgBoxH - 36, 0, photoRect.y + imgBoxH);

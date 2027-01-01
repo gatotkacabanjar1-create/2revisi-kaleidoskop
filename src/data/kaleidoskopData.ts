@@ -42,6 +42,8 @@ export interface PillarData {
   photo: string;
   photoCaption: string;
   photoCropRightPct?: number;
+  photoFit?: "cover" | "contain";
+  photoObjectPosition?: string;
   opd: string[];
   focusTags: string[];
   description: string;
@@ -261,6 +263,8 @@ export const PILLARS: PillarData[] = [
     photo: "/assets/aistudio/Berdaya_Pangan_10294ce9.jpg",
     photoCaption: "Tinjauan Wali Kota & Wakil Wali Kota pada budidaya pangan perkotaan Kota Banjar",
     photoCropRightPct: 8,
+    photoFit: "cover",
+    photoObjectPosition: "50% 18%",
     opd: ["DKPPP"],
     focusTags: ["Pertanian", "Perikanan", "Vaksinasi", "Peternakan"],
     description:
@@ -301,6 +305,7 @@ export const PILLARS: PillarData[] = [
     accentName: "Amber",
     photo: "/assets/aistudio/Berdaya_Lokal_9d2730e9.jpg",
     photoCaption: "Kegiatan Pasar Murah serta promosi produk lokal dan UMKM Kota Banjar",
+    photoFit: "contain",
     opd: ["BAPPELITBANGDA", "DISNAKER", "DKUKMP", "KESBANGPOL", "DISKOMINFO"],
     focusTags: ["Pendampingan", "Entrepreneurship"],
     description:
@@ -339,6 +344,7 @@ export const PILLARS: PillarData[] = [
     accentName: "Sky Azure",
     photo: "/assets/aistudio/Berdaya_Pacu_352f83a6.jpg",
     photoCaption: "Peresmian Rumah Layak Huni BAZNAS Tahun 2026 di Kota Banjar",
+    photoFit: "contain",
     opd: ["DPMPTSP", "DKUKMP", "DISPORAPAR", "DISDIKBUD", "DPUTR", "DINAS LH", "DISHUB", "BPBD"],
     focusTags: ["Perizinan", "Infrastruktur", "Pariwisata"],
     description:
@@ -379,6 +385,8 @@ export const PILLARS: PillarData[] = [
     accentName: "Violet",
     photo: "/assets/aistudio/Berdaya_Didik-Berdaya_Didik_Bantuan_Pendidikan_1_Juta_Per-Siswa_f5ece843.jpg",
     photoCaption: "Penyerahan bantuan pendidikan Rp 1 juta per siswa melalui SimPel Bank BJB",
+    photoFit: "cover",
+    photoObjectPosition: "50% 18%",
     opd: ["DISDIKBUD", "SETDA", "DKP"],
     focusTags: ["Guru Sejahtera", "Beasiswa Murid/Santri", "Imam & Muazin", "Guru Ngaji"],
     description:
@@ -421,6 +429,8 @@ export const PILLARS: PillarData[] = [
     accentName: "Rose Coral",
     photo: "/assets/banjar/pilar_05_tahan.jpg",
     photoCaption: "Kepesertaan BPJS Kesehatan / Kartu Indonesia Sehat bagi warga Kota Banjar",
+    photoFit: "cover",
+    photoObjectPosition: "50% 35%",
     opd: ["DINKES", "DPMD", "DISNAKER"],
     focusTags: ["BPJS Kesehatan", "Insentif RT–RW", "BPJS Ketenagakerjaan"],
     description:
@@ -460,6 +470,8 @@ export const PILLARS: PillarData[] = [
     photo: "/assets/aistudio/Berdaya_Bantu_f7437a48.jpg",
     photoCaption: "Penyaluran langsung bantuan sosial bagi warga penerima manfaat Kota Banjar",
     photoCropRightPct: 8,
+    photoFit: "cover",
+    photoObjectPosition: "50% 18%",
     opd: ["DPPKB", "DINSOSP3A", "DINAS LH"],
     focusTags: ["Lansia", "Fakir Miskin", "Orang Tidak Mampu"],
     description:

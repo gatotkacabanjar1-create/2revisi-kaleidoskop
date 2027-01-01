@@ -164,15 +164,46 @@ export function StoryboardView({
             >
               {/* Thumbnail */}
               <div className="md:col-span-3 flex flex-col gap-2">
-                <div className="relative aspect-video overflow-hidden rounded-lg bg-[#08080a] border border-[#f5f3ee]/10">
+                <div className="relative aspect-[16/10] overflow-hidden rounded-lg bg-[#08080a] border border-[#f5f3ee]/10">
                   <img
                     src={scene.photo}
-                    alt={scene.title}
+                    alt=""
+                    aria-hidden="true"
                     referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover object-top"
+                    className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover blur-lg opacity-35"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
-                  <div className="absolute bottom-2 left-2.5 right-2.5 flex items-center justify-between text-[11px] font-mono tabular-nums text-white">
+                  {pillar?.photoCropRightPct ? (
+                    <div className="relative z-10 h-full w-full overflow-hidden">
+                      <img
+                        src={scene.photo}
+                        alt={scene.title}
+                        referrerPolicy="no-referrer"
+                        className="absolute left-0 top-0 h-full max-w-none object-cover"
+                        style={{
+                          width: `${(10000 / (100 - pillar.photoCropRightPct)).toFixed(2)}%`,
+                          objectPosition: pillar.photoObjectPosition ?? "50% 20%",
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <img
+                      src={scene.photo}
+                      alt={scene.title}
+                      referrerPolicy="no-referrer"
+                      className={`relative z-10 h-full w-full ${
+                        pillar?.photoFit === "contain"
+                          ? "object-contain object-center"
+                          : "object-cover"
+                      }`}
+                      style={
+                        pillar?.photoFit === "contain"
+                          ? undefined
+                          : { objectPosition: pillar?.photoObjectPosition ?? "50% 20%" }
+                      }
+                    />
+                  )}
+                  <div className="absolute inset-0 z-20 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
+                  <div className="absolute bottom-2 left-2.5 right-2.5 z-30 flex items-center justify-between text-[11px] font-mono tabular-nums text-white">
                     <span style={{ color: scene.accentHex }}>Scene {scene.code}</span>
                     <span>
                       {formatTimeMMSS(start)}–{formatTimeMMSS(end)}

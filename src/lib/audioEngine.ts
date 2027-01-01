@@ -197,13 +197,14 @@ export const ACOUSTIC_PRESETS: AcousticPresetInfo[] = [
 ];
 
 // Keep script verbatim as written except stripping [stage headers], expanding standalone TPT,
-// and applying standard Indonesian pronunciation for PAUD (pa ud) and RA (er a).
+// converting % to Indonesian "persen", and applying standard Indonesian pronunciation for PAUD (pa ud) and RA (er a).
 export function normalizeForSpeech(text: string): string {
   return text
     .replace(/\[[^\]]*\]/g, " ")
     .replace(/\bTPT\b/g, "Tingkat Pengangguran Terbuka")
     .replace(/\bPAUD\b/gi, "pa ud")
     .replace(/\bRA\b/g, "er a")
+    .replace(/(\d)\s*%/g, "$1 persen")
     .replace(/\s{2,}/g, " ")
     .trim();
 }
@@ -515,8 +516,8 @@ class KaleidoskopAudioEngine {
   private updateMusicDucking() {
     if (!this.ctx || !this.musicMaster) return;
     const now = this.ctx.currentTime;
-    const targetGain = !this.musicEnabled ? 0.0 : this.isSpeaking ? 0.028 : 0.08;
-    this.musicMaster.gain.setTargetAtTime(targetGain, now, this.isSpeaking ? 0.22 : 0.65);
+    const targetGain = !this.musicEnabled ? 0.0 : this.isSpeaking ? 0.018 : 0.075;
+    this.musicMaster.gain.setTargetAtTime(targetGain, now, this.isSpeaking ? 0.2 : 0.6);
   }
 
   public startMusicBed() {
@@ -1119,7 +1120,8 @@ class KaleidoskopAudioEngine {
       }
 
       const skipNetwork =
-        this.serverKeyUnavailable && this.missedCacheKeys.has(cacheKey);
+        (this.serverKeyUnavailable || Date.now() < this.uncachedCooldownUntil) &&
+        this.missedCacheKeys.has(cacheKey);
 
       if (!skipNetwork) {
         try {
@@ -1371,30 +1373,41 @@ class KaleidoskopAudioEngine {
     }
     const spokenSlice = text.slice(sliceStartChar).trim() || text;
     const actualStartRatio = Math.max(0, Math.min(0.96, fullMap.cumulative[sliceStartChar] / fullMap.total));
-    const { cumulative, total } = buildSpokenWeightMap(spokenSlice);
-    const utterance = new SpeechSynthesisUtterance(spokenSlice);
+    const sliceMap = buildSpokenWeightMap(spokenSlice);
     const voice = this.getConsistentLocalVoice();
-    if (voice) utterance.voice = voice;
-    utterance.lang = "id-ID";
-    // Distinct strictly locked pitch & cadence per selected male persona
+
+    // Natural, crystal-clear pitch (avoid heavy pitch-shifting that makes SpeechSynthesis sound robotic/muffled)
     const isCharon = voiceId === "Charon";
     const baseRate = getPlaybackRateForMode(this.currentDurationMode);
-    const rate = isCharon ? baseRate : Math.max(0.95, baseRate - 0.03);
-    utterance.rate = rate;
-    utterance.pitch = isCharon
-      ? this.lockedLocalIsFemaleFallback
-        ? 0.82
-        : 0.88
-      : this.lockedLocalIsFemaleFallback
-        ? 0.72
-        : 0.78;
+    const rate = isCharon ? Math.min(1.04, baseRate) : Math.max(0.96, Math.min(1.0, baseRate - 0.03));
+    const pitch = isCharon
+      ? this.lockedLocalIsFemaleFallback ? 0.96 : 0.95
+      : this.lockedLocalIsFemaleFallback ? 0.92 : 0.9;
 
-    // Use calibrated speed from prior spoken scenes (or realistic Indonesian local SpeechSynthesis baseline)
+    // Split into individual sentences so Chrome's ~15s SpeechSynthesis cutoff never truncates long slides
+    // and periods receive a real, calm, natural breathing pause.
+    const rawSentences = spokenSlice
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const sentences = rawSentences.length > 0 ? rawSentences : [spokenSlice];
+    const sentenceWeights = sentences.map((s) => Math.max(1, buildSpokenWeightMap(s).total));
+    const totalSentenceWeight = sentenceWeights.reduce((a, b) => a + b, 0);
+    const sentenceStarts: number[] = [];
+    let accWeight = 0;
+    for (const w of sentenceWeights) {
+      sentenceStarts.push(accWeight);
+      accWeight += w;
+    }
+
+    // Account for natural 180ms pause between sentences in duration estimate
+    const pauseSecPerBreak = 0.18;
+    const totalPauseSec = Math.max(0, sentences.length - 1) * pauseSecPerBreak;
     const baseCharsPerSec = (this.calibratedLocalCharsPerSec ?? 14.0) * rate;
-    const fullEstDurationSec = Math.max(4, fullMap.total / baseCharsPerSec);
+    const fullEstDurationSec = Math.max(4, fullMap.total / baseCharsPerSec + totalPauseSec);
     callbacks.onDurationReady?.(fullEstDurationSec);
     callbacks.onProgress?.(actualStartRatio, fullEstDurationSec);
-    const estDurationSec = Math.max(1.5, total / baseCharsPerSec);
+    const estDurationSec = Math.max(1.5, sliceMap.total / baseCharsPerSec + totalPauseSec);
     const safeLeadInMs = Math.max(0, Math.round((callbacks.leadInSec ?? 0) * 1000));
     let startedAt = performance.now();
     let maxBoundaryRatio = actualStartRatio;
@@ -1402,6 +1415,7 @@ class KaleidoskopAudioEngine {
     let observedCharsPerSec = baseCharsPerSec;
     let smoothRatio = actualStartRatio;
     let finished = false;
+    let currentSentenceIdx = 0;
 
     const cleanup = () => {
       if (this.synthProgressRaf !== null) {
@@ -1427,41 +1441,59 @@ class KaleidoskopAudioEngine {
       callbacks.onEnded?.();
     };
 
-    const beginSpeaking = () => {
+    const speakNextSentence = () => {
       if (finished || sessionId !== this.activeSessionId) return;
-      startedAt = performance.now();
-
-      // 60fps smooth adaptive progress synced to real onboundary timestamps + spoken-weight curve
-      const rafStep = () => {
-        if (finished || sessionId !== this.activeSessionId) {
-          cleanup();
-          return;
+      if (currentSentenceIdx >= sentences.length) {
+        const realElapsedSec = (performance.now() - startedAt) / 1000;
+        const netSpeechSec = Math.max(0.5, realElapsedSec - totalPauseSec);
+        if (netSpeechSec > 2.5 && sliceMap.total > 35) {
+          const trueNormSpeed = Math.max(8.5, Math.min(19.0, (sliceMap.total / netSpeechSec) / Math.max(0.85, rate)));
+          this.calibratedLocalCharsPerSec = this.calibratedLocalCharsPerSec
+            ? this.calibratedLocalCharsPerSec * 0.55 + trueNormSpeed * 0.45
+            : trueNormSpeed;
         }
-        const elapsedSec = Math.max(0, (performance.now() - startedAt) / 1000);
-        const adaptiveEstSec = Math.max(1.5, total / observedCharsPerSec);
-        const sliceRatio = Math.min(0.99, elapsedSec / adaptiveEstSec);
-        const timeRatio = actualStartRatio + (1 - actualStartRatio) * sliceRatio;
-        const hasFreshBoundary = lastBoundaryTime > 0 && performance.now() - lastBoundaryTime < 1800;
-        const targetRatio = hasFreshBoundary
-          ? Math.max(smoothRatio, maxBoundaryRatio * 0.78 + timeRatio * 0.22)
-          : Math.max(smoothRatio, timeRatio);
-        smoothRatio = smoothRatio + (targetRatio - smoothRatio) * 0.25;
-        callbacks.onProgress?.(Math.min(0.99, Math.max(0, smoothRatio)), fullEstDurationSec);
-        this.synthProgressRaf = window.requestAnimationFrame(rafStep);
-      };
-      this.synthProgressRaf = window.requestAnimationFrame(rafStep);
+        finishScene();
+        return;
+      }
+
+      const idx = currentSentenceIdx;
+      const sentenceText = sentences[idx];
+      const sentMap = buildSpokenWeightMap(sentenceText);
+      const sentBaseWeight = sentenceStarts[idx];
+      const utterance = new SpeechSynthesisUtterance(sentenceText);
+      if (voice) utterance.voice = voice;
+      utterance.lang = "id-ID";
+      utterance.rate = rate;
+      utterance.pitch = pitch;
+      utterance.volume = 1.0;
+
+      // Keep watchdog generous per sentence so slow Indonesian voices never get cut off
+      const sentEstSec = Math.max(1.2, sentMap.total / observedCharsPerSec);
+      if (this.synthWatchdogTimer !== null) window.clearTimeout(this.synthWatchdogTimer);
+      this.synthWatchdogTimer = window.setTimeout(() => {
+        if (!finished && sessionId === this.activeSessionId && currentSentenceIdx === idx) {
+          currentSentenceIdx++;
+          try {
+            window.speechSynthesis.cancel();
+          } catch {
+            // ignore
+          }
+          speakNextSentence();
+        }
+      }, Math.round(Math.max(sentEstSec * 2.1, sentEstSec + 6) * 1000));
 
       utterance.onboundary = (ev) => {
-        if (finished || sessionId !== this.activeSessionId) return;
+        if (finished || sessionId !== this.activeSessionId || currentSentenceIdx !== idx) return;
         if (ev.charIndex >= 0) {
-          const clampedIdx = Math.min(cumulative.length - 1, ev.charIndex);
-          const weightedSoFar = cumulative[clampedIdx];
+          const clampedIdx = Math.min(sentMap.cumulative.length - 1, ev.charIndex);
+          const sentWeightSoFar = sentMap.cumulative[clampedIdx];
+          const globalWeightSoFar = sentBaseWeight + sentWeightSoFar;
           const elapsedSec = (performance.now() - startedAt) / 1000;
-          if (elapsedSec > 0.6 && weightedSoFar > 8) {
-            const measured = Math.max(9.0, Math.min(20.0, weightedSoFar / elapsedSec));
+          if (elapsedSec > 0.6 && globalWeightSoFar > 8) {
+            const measured = Math.max(9.0, Math.min(19.0, globalWeightSoFar / elapsedSec));
             observedCharsPerSec = observedCharsPerSec * 0.65 + measured * 0.35;
           }
-          const sliceWeighted = weightedSoFar / Math.max(1, total);
+          const sliceWeighted = globalWeightSoFar / Math.max(1, totalSentenceWeight);
           const mappedRatio = actualStartRatio + (1 - actualStartRatio) * sliceWeighted;
           maxBoundaryRatio = Math.max(maxBoundaryRatio, Math.min(0.99, mappedRatio));
           lastBoundaryTime = performance.now();
@@ -1469,49 +1501,98 @@ class KaleidoskopAudioEngine {
       };
 
       utterance.onend = () => {
-        const realElapsedSec = (performance.now() - startedAt) / 1000;
-        if (realElapsedSec > 2.5 && total > 35) {
-          const trueNormSpeed = Math.max(8.5, Math.min(19.0, (total / realElapsedSec) / Math.max(0.85, rate)));
-          this.calibratedLocalCharsPerSec = this.calibratedLocalCharsPerSec
-            ? this.calibratedLocalCharsPerSec * 0.55 + trueNormSpeed * 0.45
-            : trueNormSpeed;
+        if (finished || sessionId !== this.activeSessionId || currentSentenceIdx !== idx) return;
+        if (this.synthWatchdogTimer !== null) {
+          window.clearTimeout(this.synthWatchdogTimer);
+          this.synthWatchdogTimer = null;
         }
-        finishScene();
+        const doneRatio =
+          actualStartRatio +
+          (1 - actualStartRatio) * ((sentBaseWeight + sentMap.total) / Math.max(1, totalSentenceWeight));
+        maxBoundaryRatio = Math.max(maxBoundaryRatio, Math.min(0.99, doneRatio));
+        lastBoundaryTime = performance.now();
+        currentSentenceIdx++;
+        if (currentSentenceIdx >= sentences.length) {
+          speakNextSentence();
+        } else {
+          this.synthLeadInTimer = window.setTimeout(
+            speakNextSentence,
+            Math.round(pauseSecPerBreak * 1000)
+          );
+        }
       };
 
       utterance.onerror = (ev) => {
         if (finished || sessionId !== this.activeSessionId) return;
-        // Ignore deliberate cancellation events
         if (ev.error === "canceled" || ev.error === "interrupted") return;
-        finished = true;
-        cleanup();
-        this.synthUtterance = null;
-        this.isSpeaking = false;
-        this.updateMusicDucking();
-        callbacks.onUnavailable?.();
+        if (this.synthWatchdogTimer !== null) {
+          window.clearTimeout(this.synthWatchdogTimer);
+          this.synthWatchdogTimer = null;
+        }
+        // Only abort if the very first sentence cannot speak at all
+        if (idx === 0 && sentences.length === 1) {
+          finished = true;
+          cleanup();
+          this.synthUtterance = null;
+          this.isSpeaking = false;
+          this.updateMusicDucking();
+          callbacks.onUnavailable?.();
+        } else {
+          currentSentenceIdx++;
+          speakNextSentence();
+        }
       };
 
-      // Generous watchdog prevents cutting off slower Indonesian voices mid-sentence
-      const watchdogMs = Math.round(Math.max(estDurationSec * 1.65, estDurationSec + 10) * 1000);
-      this.synthWatchdogTimer = window.setTimeout(() => {
-        if (!finished && sessionId === this.activeSessionId) {
-          try {
-            window.speechSynthesis.cancel();
-          } catch {
-            // ignore
-          }
-          finishScene();
-        }
-      }, watchdogMs);
-
+      this.synthUtterance = utterance;
       try {
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
         window.speechSynthesis.speak(utterance);
       } catch {
-        finishScene();
+        currentSentenceIdx++;
+        speakNextSentence();
       }
     };
 
-    this.synthUtterance = utterance;
+    const beginSpeaking = () => {
+      if (finished || sessionId !== this.activeSessionId) return;
+      startedAt = performance.now();
+
+      try {
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+          window.speechSynthesis.cancel();
+        }
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
+      } catch {
+        // ignore
+      }
+
+      // 60fps smooth adaptive progress synced to real sentence/word boundaries + spoken-weight curve
+      const rafStep = () => {
+        if (finished || sessionId !== this.activeSessionId) {
+          cleanup();
+          return;
+        }
+        const elapsedSec = Math.max(0, (performance.now() - startedAt) / 1000);
+        const adaptiveEstSec = Math.max(1.5, estDurationSec);
+        const sliceRatio = Math.min(0.99, elapsedSec / adaptiveEstSec);
+        const timeRatio = actualStartRatio + (1 - actualStartRatio) * sliceRatio;
+        const hasFreshBoundary = lastBoundaryTime > 0 && performance.now() - lastBoundaryTime < 2200;
+        const targetRatio = hasFreshBoundary
+          ? Math.max(smoothRatio, maxBoundaryRatio * 0.78 + timeRatio * 0.22)
+          : Math.max(smoothRatio, timeRatio);
+        smoothRatio = smoothRatio + (targetRatio - smoothRatio) * 0.22;
+        callbacks.onProgress?.(Math.min(0.99, Math.max(0, smoothRatio)), fullEstDurationSec);
+        this.synthProgressRaf = window.requestAnimationFrame(rafStep);
+      };
+      this.synthProgressRaf = window.requestAnimationFrame(rafStep);
+
+      speakNextSentence();
+    };
+
     this.isSpeaking = true;
     this.updateMusicDucking();
     if (safeLeadInMs > 0) {

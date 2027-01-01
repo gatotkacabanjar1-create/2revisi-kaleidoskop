@@ -39,8 +39,8 @@ export function GoldenGauge({
 
   return (
     <div
-      className="relative inline-flex items-center justify-center shrink-0"
-      style={{ width: size, height: size }}
+      className="relative inline-flex items-center justify-center shrink-0 w-full aspect-square"
+      style={{ maxWidth: size }}
     >
       {/* Multi-layered radiant golden backlight aura */}
       <div
@@ -78,10 +78,8 @@ export function GoldenGauge({
       )}
 
       <svg
-        width={size}
-        height={size}
         viewBox={`0 0 ${size} ${size}`}
-        className="relative z-10 overflow-visible"
+        className="relative z-10 w-full h-full overflow-visible"
       >
         <defs>
           <linearGradient id="banjarGoldGauge" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -201,11 +199,11 @@ export function GoldenGauge({
       </svg>
 
       {/* Center readout with glowing halo */}
-      <div className="absolute inset-0 z-20 flex flex-col items-center justify-center text-center px-4">
+      <div className="absolute inset-0 z-20 flex flex-col items-center justify-center text-center px-5">
         <span
           className="font-mono font-bold tabular-nums tracking-tight text-gold-gradient leading-none"
           style={{
-            fontSize: Math.round(size * 0.2),
+            fontSize: "clamp(1.65rem, 4.2vw, 2.55rem)",
             filter: isFinalLit
               ? "drop-shadow(0 0 18px rgba(255, 224, 122, 0.75))"
               : "drop-shadow(0 0 8px rgba(212, 166, 74, 0.35))",
@@ -214,13 +212,13 @@ export function GoldenGauge({
           {clamped.toFixed(2).replace(".", ",")}%
         </span>
         <span
-          className={`mt-2 text-xs sm:text-sm font-bold leading-tight transition-colors ${
+          className={`mt-1.5 text-[11px] sm:text-xs font-bold leading-tight transition-colors ${
             isFinalLit ? "text-[#fff4c8]" : "text-[#f5f3ee]/85"
           }`}
         >
           {label}
         </span>
-        <span className="mt-0.5 text-xs sm:text-sm font-semibold text-[#f1ede2] leading-tight">{sublabel}</span>
+        <span className="mt-0.5 text-[10px] sm:text-[11px] font-semibold text-[#f1ede2]/90 leading-tight">{sublabel}</span>
       </div>
     </div>
   );

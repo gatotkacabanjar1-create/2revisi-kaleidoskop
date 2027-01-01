@@ -22,46 +22,46 @@ export function BanjarMapStage({
   const activeDistrict = BANJAR_DISTRICTS.find((d) => d.id === activeTarget);
 
   return (
-    <div className="relative flex h-full w-full flex-col justify-center gap-2.5 sm:gap-3.5 px-1 sm:px-3">
+    <div className="relative flex flex-1 min-h-0 w-full flex-col justify-center gap-2 sm:gap-2.5 lg:gap-3 px-0.5 sm:px-2">
       {/* Section Header */}
-      <div className="flex flex-wrap items-end justify-between gap-2">
+      <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1 shrink-0">
         <div>
-          <div className="text-xs sm:text-sm font-bold text-[#ff6fa4]">
+          <div className="text-[11px] sm:text-xs font-bold text-[#ff6fa4]">
             Posisi Geografis · Provinsi Jawa Barat
           </div>
           <h2
             className={`font-display font-extrabold tracking-tight text-white leading-tight ${
-              isVertical ? "text-2xl" : "text-2xl sm:text-3xl lg:text-4xl"
+              isVertical ? "text-xl" : "text-xl sm:text-2xl lg:text-3xl"
             }`}
           >
             Peta Kota Banjar
           </h2>
         </div>
-        <div className="text-xs sm:text-sm font-medium text-[#d4d0c5] hidden sm:block">
+        <div className="text-[11px] sm:text-xs font-medium text-[#d4d0c5] hidden sm:block">
           Ujung tenggara Jawa Barat · 4 Kecamatan
         </div>
       </div>
 
       {/* Dual animated cartographic showcase */}
       <div
-        className={`relative grid flex-1 min-h-0 items-center gap-3 sm:gap-4 ${
-          isVertical ? "grid-cols-1" : "grid-cols-12"
+        className={`relative grid flex-1 min-h-0 items-stretch gap-3 ${
+          isVertical ? "grid-cols-1" : "grid-cols-1 md:grid-cols-12 md:gap-3.5"
         }`}
       >
         {/* LEFT: Peta Provinsi Jawa Barat with radar beacon locked on exact Kota Banjar magenta centroid */}
         <div
           onClick={() => onJumpCue?.("jabar")}
-          className={`relative flex flex-col justify-between overflow-hidden rounded-xl border p-2.5 sm:p-3.5 cursor-pointer transition-all duration-500 ${
-            isVertical ? "h-[46%]" : "col-span-5 h-full"
+          className={`relative flex flex-col justify-between overflow-hidden rounded-xl border p-2.5 sm:p-3 cursor-pointer transition-all duration-500 ${
+            isVertical ? "" : "md:col-span-5"
           } ${
             isJabarFocus
               ? "border-[#ff4c90]/90 bg-[#131018]/95 shadow-[0_0_34px_rgba(255,58,130,0.3)]"
               : "border-[#f5f3ee]/14 bg-[#0e0e13]/88 opacity-90 hover:opacity-100"
           }`}
         >
-          <div className="flex items-center justify-between text-xs sm:text-sm font-bold">
-            <span className="text-[#f5f3ee]">1. Peta Provinsi Jawa Barat</span>
-            <span className="font-mono text-[#ff6fa4] tabular-nums">Jawa Barat</span>
+          <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs font-bold shrink-0">
+            <span className="text-[#f5f3ee] truncate">1. Peta Provinsi Jawa Barat</span>
+            <span className="font-mono text-[#ff6fa4] tabular-nums shrink-0">Jawa Barat</span>
           </div>
 
           {/* Map image wrapper preserving exact aspect ratio (243:171) so pins never drift */}
@@ -105,12 +105,12 @@ export function BanjarMapStage({
 
             {/* Callout leader label inside Jabar map */}
             <div
-              className={`pointer-events-none absolute -translate-x-full -translate-y-1/2 rounded-md border-2 border-[#ff4c90] bg-[#0b090e]/95 px-2.5 py-1 text-xs sm:text-sm font-extrabold text-white whitespace-nowrap shadow-lg ${
+              className={`pointer-events-none absolute -translate-x-full -translate-y-1/2 rounded-md border-2 border-[#ff4c90] bg-[#0b090e]/95 px-2 py-0.5 text-[10px] sm:text-xs font-extrabold text-white whitespace-nowrap shadow-lg ${
                 isJabarFocus ? "cue-blink shadow-[0_0_16px_rgba(255,58,130,0.55)]" : ""
               }`}
               style={{
                 left: `${JABAR_BANJAR_COORDS.xPct - 7}%`,
-                top: `${JABAR_BANJAR_COORDS.yPct - 18}%`,
+                top: `${Math.max(18, JABAR_BANJAR_COORDS.yPct - 18)}%`,
               }}
             >
               Kota Banjar
@@ -124,7 +124,7 @@ export function BanjarMapStage({
             >
               <line
                 x1={JABAR_BANJAR_COORDS.xPct - 7}
-                y1={JABAR_BANJAR_COORDS.yPct - 14}
+                y1={Math.max(22, JABAR_BANJAR_COORDS.yPct - 14)}
                 x2={JABAR_BANJAR_COORDS.xPct}
                 y2={JABAR_BANJAR_COORDS.yPct}
                 stroke="#ff6fa4"
@@ -134,7 +134,7 @@ export function BanjarMapStage({
             </svg>
           </div>
 
-          <div className="flex items-center justify-between gap-2 text-xs sm:text-sm font-semibold text-[#e4e0d5] border-t border-[#f5f3ee]/12 pt-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10.5px] sm:text-xs font-semibold text-[#e4e0d5] border-t border-[#f5f3ee]/12 pt-1.5 shrink-0">
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-sm bg-[#ff3a82]" />
               Kota Banjar (Jabar)
@@ -146,13 +146,13 @@ export function BanjarMapStage({
           </div>
         </div>
 
-        {/* Animated zoom connector arrow between the two maps (desktop only) */}
+        {/* Animated zoom connector arrow between the two maps (lg+ only so it never crowds borders) */}
         {!isVertical && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute left-[41.6%] top-1/2 -translate-x-1/2 -translate-y-1/2 z-30 flex items-center"
+            className="pointer-events-none hidden lg:flex absolute left-[41.666%] top-1/2 -translate-x-1/2 -translate-y-1/2 z-30 items-center"
           >
-            <div className="flex items-center gap-1 rounded-full border border-[#d4a64a]/80 bg-[#0b0b0f]/95 px-2.5 py-1 text-xs sm:text-sm font-mono font-bold text-[#f2cf78] shadow-lg">
+            <div className="flex items-center gap-1 rounded-full border border-[#d4a64a]/80 bg-[#0b0b0f]/95 px-2 py-0.5 text-[11px] font-mono font-bold text-[#f2cf78] shadow-lg">
               <span>ZOOM</span>
               <span className="animate-pulse">→</span>
             </div>
@@ -161,17 +161,17 @@ export function BanjarMapStage({
 
         {/* RIGHT: Peta Administratif Kota Banjar with animated district pins */}
         <div
-          className={`relative flex flex-col justify-between overflow-hidden rounded-xl border p-2.5 sm:p-3.5 transition-all duration-500 ${
-            isVertical ? "h-[52%]" : "col-span-7 h-full"
+          className={`relative flex flex-col justify-between overflow-hidden rounded-xl border p-2.5 sm:p-3 transition-all duration-500 ${
+            isVertical ? "" : "md:col-span-7"
           } ${
             !isJabarFocus
               ? "border-[#d4a64a]/80 bg-[#141310]/95 shadow-[0_0_32px_rgba(212,166,74,0.2)]"
               : "border-[#f5f3ee]/14 bg-[#0f0f14]/90"
           }`}
         >
-          <div className="flex items-center justify-between text-xs sm:text-sm font-bold">
-            <span className="text-[#f5f3ee]">2. Peta Kota Banjar</span>
-            <span className="font-mono text-[#f0c869]">
+          <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs font-bold shrink-0">
+            <span className="text-[#f5f3ee] truncate">2. Peta Kota Banjar</span>
+            <span className="font-mono text-[#f0c869] shrink-0">
               {activeDistrict ? activeDistrict.name : "4 Kecamatan"}
             </span>
           </div>
@@ -214,13 +214,13 @@ export function BanjarMapStage({
                     </>
                   )}
                   <span
-                    className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs sm:text-[13.5px] font-extrabold shadow-lg border-2 transition-all duration-300 whitespace-nowrap ${
+                    className={`flex items-center gap-1 rounded-full px-1.5 sm:px-2 py-0.5 text-[10px] sm:text-xs font-extrabold shadow-lg border-2 transition-all duration-300 whitespace-nowrap ${
                       isPinActive
                         ? "bg-[#09090d] text-white cue-blink"
-                        : "bg-[#09090d]/82 text-white/90 scale-95 opacity-80 group-hover:opacity-100 group-hover:scale-105"
+                        : "bg-[#09090d]/85 text-white/90 scale-95 opacity-85 group-hover:opacity-100 group-hover:scale-105"
                     }`}
                     style={{
-                      borderColor: isPinActive ? d.color : "rgba(255,255,255,0.4)",
+                      borderColor: isPinActive ? d.color : "rgba(255,255,255,0.45)",
                       boxShadow: isPinActive ? `0 0 20px ${d.color}cc` : undefined,
                     }}
                   >
@@ -262,7 +262,7 @@ export function BanjarMapStage({
       </div>
 
       {/* Bottom geographic boundary context */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-medium text-[#e4e0d5]">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs font-medium text-[#e4e0d5] shrink-0">
         <span>
           {activeDistrict
             ? activeDistrict.note

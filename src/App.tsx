@@ -897,21 +897,21 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#08080a] text-[#f5f3ee]">
+    <div className="min-h-screen overflow-x-hidden flex flex-col bg-[#08080a] text-[#f5f3ee]">
       {/* Strict 3-zone Top Bar Contract */}
       <header className="sticky top-0 z-50 border-b border-[#f5f3ee]/10 bg-[#08080a]/92 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6 py-3.5">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2.5 sm:gap-6 px-3 sm:px-6 py-3">
           {/* Zone 1: Single wordmark */}
           <button
             type="button"
             onClick={() => setActiveTab("panggung")}
-            className="font-display text-base sm:text-lg font-extrabold tracking-tight text-gold-gradient whitespace-nowrap shrink-0 cursor-pointer"
+            className="font-display text-sm sm:text-base lg:text-lg font-extrabold tracking-tight text-gold-gradient whitespace-nowrap shrink-0 cursor-pointer"
           >
             Banjar Berdaya
           </button>
 
           {/* Zone 2: 4 clean single-line text nav links */}
-          <nav className="flex items-center gap-4 sm:gap-6 overflow-x-auto text-xs sm:text-sm font-medium">
+          <nav className="flex items-center gap-3 sm:gap-6 overflow-x-auto text-xs sm:text-sm font-medium min-w-0">
             {navItems.map((item) => {
               const active = activeTab === item.id;
               return (
@@ -956,16 +956,16 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 px-4 sm:px-6 py-5 sm:py-7">
+      <main className="flex-1 px-3 sm:px-6 py-4 sm:py-6">
         {activeTab === "panggung" && (
-          <div className="mx-auto max-w-6xl space-y-5">
+          <div className="mx-auto max-w-6xl space-y-4 sm:space-y-5">
             {/* Compact presentation title row above stage */}
             <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <div className="text-xs text-[#a6a39a]">
+              <div className="min-w-0">
+                <div className="text-[11px] sm:text-xs text-[#a6a39a] leading-snug">
                   Laporan Final 31 Desember 2026 · Efektivitas 99,02% · Realisasi Rp 82.900.855.332
                 </div>
-                <h1 className="mt-0.5 font-display text-2xl sm:text-3xl lg:text-[2rem] font-extrabold tracking-tight text-white">
+                <h1 className="mt-0.5 font-display text-xl sm:text-2xl lg:text-[2rem] font-extrabold tracking-tight text-white leading-tight">
                   Kaleidoskop Capaian Kinerja Pemerintah Kota Banjar 2026
                 </h1>
               </div>

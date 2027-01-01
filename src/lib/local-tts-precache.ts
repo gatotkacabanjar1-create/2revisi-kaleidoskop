@@ -139,6 +139,7 @@ export class LocalTTSPreCacheManager {
       .replace(/\bTPT\b/g, "Tingkat Pengangguran Terbuka")
       .replace(/\bPAUD\b/gi, "pa ud")
       .replace(/\bRA\b/g, "er a")
+      .replace(/(\d)\s*%/g, "$1 persen")
       .replace(/\s{2,}/g, " ")
       .trim();
   }
@@ -164,8 +165,8 @@ export class LocalTTSPreCacheManager {
       
       // Distinct pitch & rate per persona (match server)
       const isCharon = voice === "Charon";
-      utterance.rate = isCharon ? 1.05 : 1.02;
-      utterance.pitch = isCharon ? 0.88 : 0.78;
+      utterance.rate = isCharon ? 1.04 : 0.99;
+      utterance.pitch = isCharon ? 0.95 : 0.92;
       utterance.volume = 1.0;
 
       // Capture audio via AudioContext
@@ -389,8 +390,8 @@ export class LocalTTSPreCacheManager {
       utterance.lang = "id-ID";
       
       const isCharon = voice === "Charon";
-      utterance.rate = isCharon ? 1.05 : 1.02;
-      utterance.pitch = isCharon ? 0.88 : 0.78;
+      utterance.rate = isCharon ? 1.04 : 0.99;
+      utterance.pitch = isCharon ? 0.95 : 0.92;
       utterance.volume = 1.0;
 
       // Handle initial ratio (scrubbing)
