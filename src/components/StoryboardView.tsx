@@ -73,7 +73,7 @@ export function StoryboardView({
         durationSec: s.durationSec,
         accentHex: s.accentHex,
         narration: customNarrations[s.id] ?? s.defaultNarration,
-        cues: s.cues,
+        cues: resolveSceneCues(s, customNarrations[s.id] ?? s.defaultNarration),
       })),
     };
     downloadBlob(

@@ -158,6 +158,28 @@ function isQuotaErrorMessage(message: string): boolean {
   );
 }
 
+function isBillingUnavailableMessage(message: string): boolean {
+  const msg = message.toLowerCase();
+  return (
+    msg.includes("free tier is not available") ||
+    msg.includes("set up billing") ||
+    msg.includes("upgrade to the paid tier") ||
+    msg.includes("project-unavailable")
+  );
+}
+
+function isAuthOrBillingErrorMessage(message: string): boolean {
+  if (isQuotaErrorMessage(message)) return false;
+  const msg = message.toLowerCase();
+  return (
+    isBillingUnavailableMessage(message) ||
+    msg.includes("403") ||
+    msg.includes("permission_denied") ||
+    msg.includes("api_key_invalid") ||
+    msg.includes("unauthenticated")
+  );
+}
+
 export class TTSManager {
   private config: TTSConfig;
   private clients: Map<number, GoogleGenAI> = new Map();
@@ -328,6 +350,16 @@ export class TTSManager {
   // KEY ROTATION & HEALTH
   // ============================================================================
 
+  private hasAnyUsableKey(): boolean {
+    const now = Date.now();
+    return this.keyHealth.some((h) => now >= h.cooldownUntil && (h.healthy || h.consecutiveErrors === 0));
+  }
+
+  private getLastAuthError(): string | null {
+    const authKey = this.keyHealth.find((h) => !h.healthy && h.lastError && isAuthOrBillingErrorMessage(h.lastError));
+    return authKey?.lastError ?? null;
+  }
+
   private getNextHealthyKey(): number | null {
     const now = Date.now();
     let attempts = 0;
@@ -336,15 +368,8 @@ export class TTSManager {
     while (attempts < maxAttempts) {
       const health = this.keyHealth[this.currentKeyIndex];
       
-      // Skip if in cooldown
-      if (now < health.cooldownUntil) {
-        this.currentKeyIndex = (this.currentKeyIndex + 1) % this.keyHealth.length;
-        attempts++;
-        continue;
-      }
-
-      // Skip if unhealthy (too many consecutive errors)
-      if (!health.healthy && health.consecutiveErrors >= 3) {
+      // Skip if in cooldown or marked unhealthy
+      if (now < health.cooldownUntil || !health.healthy) {
         this.currentKeyIndex = (this.currentKeyIndex + 1) % this.keyHealth.length;
         attempts++;
         continue;
@@ -367,14 +392,8 @@ export class TTSManager {
     health.lastError = error.message;
     health.lastErrorTime = Date.now();
 
-    const msg = error.message.toLowerCase();
     const isRateLimit = isQuotaErrorMessage(error.message);
-    const isAuthError =
-      !isRateLimit &&
-      (msg.includes("403") ||
-        msg.includes("permission_denied") ||
-        msg.includes("api_key_invalid") ||
-        msg.includes("unauthenticated"));
+    const isAuthError = isAuthOrBillingErrorMessage(error.message);
 
     if (isRateLimit) {
       const retryMs = parseRetryDelayMs(error.message, this.config.rateLimitCooldownMs);
@@ -383,14 +402,11 @@ export class TTSManager {
       console.info(`[TTSManager] Key ${keyIndex} entered ${mins}m quota cooldown; serving cache/local fallback.`);
     } else if (isAuthError) {
       health.healthy = false;
-      health.cooldownUntil = Date.now() + 3600_000; // 1 hour cooldown for auth errors
-      console.error(`[TTSManager] Key ${keyIndex} auth error, marked unhealthy: ${error.message}`);
-    }
-
-    // Auto-recover after cooldown
-    if (health.consecutiveErrors > 0 && Date.now() > health.cooldownUntil) {
-      health.consecutiveErrors = Math.max(0, health.consecutiveErrors - 1);
-      if (health.consecutiveErrors === 0) health.healthy = true;
+      health.cooldownUntil = Date.now() + 3600_000; // 1 hour cooldown for auth/billing errors
+      const reason = isBillingUnavailableMessage(error.message)
+        ? "Gemini API free tier unavailable (billing required on project)"
+        : "API key permission denied or invalid";
+      console.warn(`[TTSManager] Key ${keyIndex} paused for 1h (${reason}); serving cache/local fallback.`);
     }
   }
 
@@ -564,6 +580,9 @@ export class TTSManager {
               const until = this.setModelCooldown(keyIndex, model, eMsg);
               earliestCooldown = Math.min(earliestCooldown, until);
               console.info(`[TTSManager] Model ${model} quota reached (429); skipping until ${new Date(until).toISOString()}`);
+            } else if (isAuthOrBillingErrorMessage(eMsg)) {
+              // Stop trying remaining models on a key rejected with 403/auth/billing error
+              break;
             } else {
               console.info(`[TTSManager] Model ${model} unavailable: ${eMsg.slice(0, 140)}`);
             }
@@ -571,16 +590,18 @@ export class TTSManager {
           }
         }
 
-        // Fallback model (skipped while in 429 cooldown)
-        if (!synthesized) {
+        const keyRejectedForAuth = isAuthOrBillingErrorMessage(lastError?.message || "");
+
+        // Fallback model (skipped while in 429 cooldown or after 403/auth/billing rejection)
+        if (!synthesized && !keyRejectedForAuth) {
           if (this.isModelInCooldown(keyIndex, this.config.fallbackModel)) {
             earliestCooldown = Math.min(earliestCooldown, this.modelCooldowns.get(`${keyIndex}:${this.config.fallbackModel}`) || Infinity);
           } else {
             allModelsCoolingDown = false;
             try {
               const prompt = request.voice === "Charon"
-                ? `Bacakan teks bahasa Indonesia berikut persis seperti tertulis. Gunakan suara pria dewasa bariton hangat teater, tegas, fokus siaran, tempo sedang-cepat tanpa jeda bertele-tele, konsisten di setiap bagian.\n\n${request.text}`
-                : `Bacakan teks bahasa Indonesia berikut persis seperti tertulis. Gunakan suara pria dewasa gema teater dengan bass dada rendah, hangat berwibawa, kompresi siaran, tempo sedang-cepat tanpa jeda bertele-tele, konsisten di setiap bagian.\n\n${request.text}`;
+                ? `Bacakan teks bahasa Indonesia berikut persis seperti tertulis. Gunakan suara pria dewasa bariton hangat teater, tegas, fokus siaran, tempo tenang terukur dengan jeda napas alami di akhir kalimat, tidak tergesa-gesa, konsisten di setiap bagian.\n\n${request.text}`
+                : `Bacakan teks bahasa Indonesia berikut persis seperti tertulis. Gunakan suara pria dewasa gema teater dengan bass dada rendah, hangat berwibawa, kompresi siaran, tempo tenang terukur dengan jeda napas alami di akhir kalimat, tidak tergesa-gesa, konsisten di setiap bagian.\n\n${request.text}`;
 
               const resp = await client.models.generateContent({
                 model: this.config.fallbackModel,
@@ -618,7 +639,7 @@ export class TTSManager {
                 const until = this.setModelCooldown(keyIndex, this.config.fallbackModel, eMsg);
                 earliestCooldown = Math.min(earliestCooldown, until);
                 console.info(`[TTSManager] Fallback ${this.config.fallbackModel} quota reached (429); skipping until ${new Date(until).toISOString()}`);
-              } else {
+              } else if (!isAuthOrBillingErrorMessage(eMsg)) {
                 console.info(`[TTSManager] Fallback ${this.config.fallbackModel} unavailable: ${eMsg.slice(0, 140)}`);
               }
             }
@@ -655,10 +676,10 @@ export class TTSManager {
         this.usageStats.totalErrors++;
         this.rotateKey();
         
-        const errLow = (lastError.message || "").toLowerCase();
-        const isQuotaExhausted = errLow.includes("429") || errLow.includes("resource_exhausted") || errLow.includes("quota");
-        if (isQuotaExhausted && this.keyHealth.length <= 1) {
-          break; // Do not spam a single exhausted key
+        const isQuotaExhausted = isQuotaErrorMessage(lastError.message || "");
+        const isAuthErr = isAuthOrBillingErrorMessage(lastError.message || "");
+        if ((isQuotaExhausted || isAuthErr) && this.keyHealth.length <= 1) {
+          break; // Do not spam a single exhausted or auth-rejected key
         }
         // Wait before retry
         if (attempt < this.config.maxRetries - 1) {
@@ -782,12 +803,13 @@ export class TTSManager {
     } catch (err: unknown) {
       const errorObj = err as { status?: number; code?: string; message?: string };
       const msg = errorObj?.message || "Gagal memproses sintesis suara.";
-      const msgLow = msg.toLowerCase();
-      const isRateLimit = msgLow.includes("429") || msgLow.includes("quota") || msgLow.includes("resource_exhausted") || msgLow.includes("rate limit");
-      const isAuthError = !isRateLimit && (msgLow.includes("403") || msgLow.includes("permission_denied") || msgLow.includes("api_key_invalid") || msgLow.includes("unauthenticated"));
+      const isRateLimit = isQuotaErrorMessage(msg);
       const isNoKey = msg.includes("NO_SERVER_KEY");
       const isAllExhausted = msg.includes("ALL_KEYS_EXHAUSTED");
       const isCacheMiss = msg.includes("CACHE_MISS");
+      const lastAuthErr = this.getLastAuthError();
+      const isAuthError = !isRateLimit && (isAuthOrBillingErrorMessage(msg) || (isAllExhausted && lastAuthErr !== null));
+      const isBillingErr = isBillingUnavailableMessage(msg) || (lastAuthErr !== null && isBillingUnavailableMessage(lastAuthErr));
 
       let status = 500;
       let code = "TTS_ERROR";
@@ -798,15 +820,19 @@ export class TTSManager {
         status = 404; code = "CACHE_MISS"; error = "Audio bagian ini belum tersimpan di cache server.";
       } else if (isNoKey) {
         status = 503; code = "NO_SERVER_KEY"; error = "GEMINI_API_KEY belum tersedia di server. Beralih ke suara lokal browser.";
+      } else if (isAuthError) {
+        status = 403;
+        code = "PERMISSION_DENIED";
+        error = isBillingErr
+          ? "Layanan suara server memerlukan API key dengan billing aktif (Settings > Secrets). Saat ini beralih otomatis ke suara lokal browser."
+          : "Akses layanan suara server ditolak. Periksa API key di Settings > Secrets. Saat ini beralih otomatis ke suara lokal browser.";
       } else if (isAllExhausted) {
         status = 429; code = "RATE_LIMIT_429"; error = "Kuota harian TTS Free Tier tercapai. Beralih otomatis ke suara lokal browser.";
       } else if (isRateLimit) {
         status = 429; code = "RATE_LIMIT_429"; error = "Kuota harian TTS tercapai (429). Beralih otomatis ke suara lokal browser.";
-      } else if (isAuthError) {
-        status = 403; code = "PERMISSION_DENIED"; error = "Akses layanan suara server ditolak. Periksa API key di Settings > Secrets.";
       }
 
-      const retryAfterSec = status === 429 ? this.getEarliestRetryAfterSec() : 0;
+      const retryAfterSec = (status === 429 || status === 403) ? this.getEarliestRetryAfterSec() : 0;
       if (retryAfterSec > 0) res.setHeader("Retry-After", String(retryAfterSec));
       res.status(status).json({ error, code, fallbackRecommended, retryAfterSec });
     }
@@ -835,7 +861,7 @@ export class TTSManager {
       cachedIds,
       cachedCount: cachedIds.length,
       total: items.length,
-      available: this.config.apiKeys.length > 0,
+      available: this.config.apiKeys.length > 0 && this.hasAnyUsableKey(),
       voice,
     });
   };
@@ -847,8 +873,10 @@ export class TTSManager {
       diskCount = fs.readdirSync(this.config.cacheDir).filter(f => f.endsWith(".json")).length;
     } catch { /* ignore */ }
 
+    const lastAuthErr = this.getLastAuthError();
     res.json({
-      available: this.config.apiKeys.length > 0,
+      available: this.config.apiKeys.length > 0 && this.hasAnyUsableKey(),
+      billingRequired: lastAuthErr ? isBillingUnavailableMessage(lastAuthErr) : false,
       cacheCount: Math.max(this.memoryCache.size, diskCount),
       model: this.config.models[0],
       defaultVoice: "Charon",

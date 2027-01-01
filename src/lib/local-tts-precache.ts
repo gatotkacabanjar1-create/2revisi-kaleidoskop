@@ -164,7 +164,7 @@ export class LocalTTSPreCacheManager {
       
       // Distinct pitch & rate per persona (match server)
       const isCharon = voice === "Charon";
-      utterance.rate = isCharon ? 1.04 : 0.98;
+      utterance.rate = isCharon ? 1.05 : 1.02;
       utterance.pitch = isCharon ? 0.88 : 0.78;
       utterance.volume = 1.0;
 
@@ -389,7 +389,7 @@ export class LocalTTSPreCacheManager {
       utterance.lang = "id-ID";
       
       const isCharon = voice === "Charon";
-      utterance.rate = isCharon ? 1.04 : 0.98;
+      utterance.rate = isCharon ? 1.05 : 1.02;
       utterance.pitch = isCharon ? 0.88 : 0.78;
       utterance.volume = 1.0;
 
@@ -452,9 +452,9 @@ export class LocalTTSPreCacheManager {
   }
 
   private estimateDuration(text: string, voice: "Fenrir" | "Charon"): number {
-    const rate = voice === "Charon" ? 1.04 : 0.98;
+    const rate = voice === "Charon" ? 1.05 : 1.02;
     const { total } = buildSpokenWeightMap(text);
-    return Math.max(4, total / (15.2 * rate));
+    return Math.max(4, total / (14.2 * rate));
   }
 
   // ---------------------------------------------------------------------------

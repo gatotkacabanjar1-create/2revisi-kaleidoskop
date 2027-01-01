@@ -873,8 +873,8 @@ export const SCENES_3MIN: SceneItem[] = [
     defaultNarration:
       "Banjar Berdaya Bangun Masagi mendorong pembangunan Kota Banjar.",
     cues: [
-      { id: "c3m01-1", label: "Tajuk & Lambang", startRatio: 0.0, endRatio: 0.56, targetKey: "title", keyword: "banjar berdaya" },
-      { id: "c3m01-2", label: "Pimpinan Daerah", startRatio: 0.56, endRatio: 1.0, targetKey: "leaders", keyword: "mendorong" },
+      { id: "c3m01-1", label: "Tajuk & Lambang", startRatio: 0.0, endRatio: 0.42, targetKey: "title", keyword: "banjar berdaya" },
+      { id: "c3m01-2", label: "Pimpinan Daerah", startRatio: 0.42, endRatio: 1.0, targetKey: "leaders", keyword: "mendorong" },
     ],
   },
   {
@@ -884,17 +884,17 @@ export const SCENES_3MIN: SceneItem[] = [
     title: "Peta Kota Banjar",
     subtitle: "Ujung tenggara Jawa Barat · 4 kecamatan administratif",
     kind: "map-overview",
-    durationSec: 8,
+    durationSec: 7,
     accentHex: "#ff3a82",
     photo: ASSETS.mapBanjar,
     defaultNarration:
       "Di tenggara Jawa Barat, Kota Banjar mencakup Kecamatan Banjar, Purwaharja, Pataruman, dan Langensari.",
     cues: [
-      { id: "c3m02-1", label: "Peta Jawa Barat", startRatio: 0.0, endRatio: 0.45, targetKey: "jabar", keyword: "tenggara jawa barat" },
-      { id: "c3m02-2", label: "Kec. Banjar", startRatio: 0.45, endRatio: 0.59, targetKey: "banjar", keyword: "banjar, purwaharja" },
-      { id: "c3m02-3", label: "Kec. Purwaharja", startRatio: 0.59, endRatio: 0.73, targetKey: "purwaharja", keyword: "purwaharja" },
-      { id: "c3m02-4", label: "Kec. Pataruman", startRatio: 0.73, endRatio: 0.87, targetKey: "pataruman", keyword: "pataruman" },
-      { id: "c3m02-5", label: "Kec. Langensari", startRatio: 0.87, endRatio: 1.0, targetKey: "langensari", keyword: "langensari" },
+      { id: "c3m02-1", label: "Peta Jawa Barat", startRatio: 0.0, endRatio: 0.49, targetKey: "jabar", keyword: "tenggara jawa barat" },
+      { id: "c3m02-2", label: "Kec. Banjar", startRatio: 0.49, endRatio: 0.58, targetKey: "banjar", keyword: "banjar, purwaharja" },
+      { id: "c3m02-3", label: "Kec. Purwaharja", startRatio: 0.58, endRatio: 0.7, targetKey: "purwaharja", keyword: "purwaharja" },
+      { id: "c3m02-4", label: "Kec. Pataruman", startRatio: 0.7, endRatio: 0.85, targetKey: "pataruman", keyword: "pataruman" },
+      { id: "c3m02-5", label: "Kec. Langensari", startRatio: 0.85, endRatio: 1.0, targetKey: "langensari", keyword: "langensari" },
     ],
   },
   {
@@ -910,10 +910,10 @@ export const SCENES_3MIN: SceneItem[] = [
     defaultNarration:
       "IPM 76,25. Kemiskinan 5,43%. Tingkat Pengangguran Terbuka 5,13%. Ekonomi stabil 5,00%.",
     cues: [
-      { id: "c3m03-1", label: "IPM 76,25", startRatio: 0.0, endRatio: 0.25, targetKey: "ipm", keyword: "ipm 76,25" },
-      { id: "c3m03-2", label: "Kemiskinan 5,43%", startRatio: 0.25, endRatio: 0.5, targetKey: "kemiskinan", keyword: "kemiskinan 5,43" },
-      { id: "c3m03-3", label: "TPT 5,13%", startRatio: 0.5, endRatio: 0.75, targetKey: "tpt", keyword: "tingkat pengangguran" },
-      { id: "c3m03-4", label: "LPE 5,00%", startRatio: 0.75, endRatio: 1.0, targetKey: "lpe", keyword: "ekonomi stabil" },
+      { id: "c3m03-1", label: "IPM 76,25", startRatio: 0.0, endRatio: 0.24, targetKey: "ipm", keyword: "ipm 76,25" },
+      { id: "c3m03-2", label: "Kemiskinan 5,43%", startRatio: 0.24, endRatio: 0.47, targetKey: "kemiskinan", keyword: "kemiskinan 5,43" },
+      { id: "c3m03-3", label: "TPT 5,13%", startRatio: 0.47, endRatio: 0.77, targetKey: "tpt", keyword: "tingkat pengangguran" },
+      { id: "c3m03-4", label: "LPE 5,00%", startRatio: 0.77, endRatio: 1.0, targetKey: "lpe", keyword: "ekonomi stabil" },
     ],
   },
   {
@@ -929,12 +929,12 @@ export const SCENES_3MIN: SceneItem[] = [
     defaultNarration:
       "Enam pilar: Berdaya Pangan, Berdaya Lokal, Berdaya Pacu, Berdaya Didik, Berdaya Tahan, dan Berdaya Bantu.",
     cues: [
-      { id: "c3m04-1", label: "Berdaya Pangan", startRatio: 0.24, endRatio: 0.37, targetKey: "pangan", keyword: "berdaya pangan" },
-      { id: "c3m04-2", label: "Berdaya Lokal", startRatio: 0.37, endRatio: 0.5, targetKey: "lokal", keyword: "berdaya lokal" },
-      { id: "c3m04-3", label: "Berdaya Pacu", startRatio: 0.5, endRatio: 0.63, targetKey: "pacu", keyword: "berdaya pacu" },
-      { id: "c3m04-4", label: "Berdaya Didik", startRatio: 0.63, endRatio: 0.76, targetKey: "didik", keyword: "berdaya didik" },
-      { id: "c3m04-5", label: "Berdaya Tahan", startRatio: 0.76, endRatio: 0.88, targetKey: "tahan", keyword: "berdaya tahan" },
-      { id: "c3m04-6", label: "Berdaya Bantu", startRatio: 0.88, endRatio: 1.0, targetKey: "bantu", keyword: "berdaya bantu" },
+      { id: "c3m04-1", label: "Berdaya Pangan", startRatio: 0.12, endRatio: 0.27, targetKey: "pangan", keyword: "berdaya pangan" },
+      { id: "c3m04-2", label: "Berdaya Lokal", startRatio: 0.27, endRatio: 0.4, targetKey: "lokal", keyword: "berdaya lokal" },
+      { id: "c3m04-3", label: "Berdaya Pacu", startRatio: 0.4, endRatio: 0.53, targetKey: "pacu", keyword: "berdaya pacu" },
+      { id: "c3m04-4", label: "Berdaya Didik", startRatio: 0.53, endRatio: 0.67, targetKey: "didik", keyword: "berdaya didik" },
+      { id: "c3m04-5", label: "Berdaya Tahan", startRatio: 0.67, endRatio: 0.84, targetKey: "tahan", keyword: "berdaya tahan" },
+      { id: "c3m04-6", label: "Berdaya Bantu", startRatio: 0.84, endRatio: 1.0, targetKey: "bantu", keyword: "berdaya bantu" },
     ],
   },
   {
@@ -950,10 +950,10 @@ export const SCENES_3MIN: SceneItem[] = [
     defaultNarration:
       "Efektivitas naik dari 95,60% ke 99,02%. Realisasi bertambah 31,49 miliar jadi 82,90 miliar rupiah.",
     cues: [
-      { id: "c3m05-0", label: "Basis 2025", startRatio: 0.0, endRatio: 0.25, targetKey: "baseline", keyword: "efektivitas" },
-      { id: "c3m05-1", label: "24 Nov 95,60%", startRatio: 0.25, endRatio: 0.45, targetKey: "nov24", keyword: "95,60%" },
-      { id: "c3m05-2", label: "Final 99,02%", startRatio: 0.45, endRatio: 0.68, targetKey: "final", keyword: "99,02%" },
-      { id: "c3m05-3", label: "+Rp 31,49 M", startRatio: 0.68, endRatio: 1.0, targetKey: "delta", keyword: "realisasi bertambah" },
+      { id: "c3m05-0", label: "Basis 2025", startRatio: 0.0, endRatio: 0.09, targetKey: "baseline", keyword: "efektivitas" },
+      { id: "c3m05-1", label: "24 Nov 95,60%", startRatio: 0.09, endRatio: 0.27, targetKey: "nov24", keyword: "95,60%" },
+      { id: "c3m05-2", label: "Final 99,02%", startRatio: 0.27, endRatio: 0.49, targetKey: "final", keyword: "99,02%" },
+      { id: "c3m05-3", label: "+Rp 31,49 M", startRatio: 0.49, endRatio: 1.0, targetKey: "delta", keyword: "realisasi bertambah" },
     ],
   },
   {
@@ -964,18 +964,18 @@ export const SCENES_3MIN: SceneItem[] = [
     subtitle: "Pilar 01 · Intervensi Berdaya kemandirian pangan (poin urut)",
     kind: "pillar-detail",
     pillarId: "pangan",
-    durationSec: 20,
+    durationSec: 19,
     accentHex: "#10b981",
     photo: "/assets/aistudio/Berdaya_Pangan_10294ce9.jpg",
     defaultNarration:
       "Berdaya Pangan. Benih 20 ton. Irigasi 499 meter. Gabah BULOG 1.554,5 ton. Gerakan Pangan Murah. Capaian 99,50%, 11,65 miliar.",
     cues: [
-      { id: "c3m06-0", label: "Intervensi Berdaya", startRatio: 0.0, endRatio: 0.16, targetKey: "intervensi", keyword: "berdaya pangan" },
-      { id: "c3m06-1", label: "1. Benih 20 Ton", startRatio: 0.16, endRatio: 0.31, targetKey: "act-0", keyword: "benih 20" },
-      { id: "c3m06-2", label: "3. Irigasi Permukaan", startRatio: 0.31, endRatio: 0.48, targetKey: "act-2", keyword: "irigasi 499" },
-      { id: "c3m06-3", label: "4. Serap Gabah", startRatio: 0.48, endRatio: 0.68, targetKey: "act-3", keyword: "gabah bulog" },
-      { id: "c3m06-4", label: "5. Pangan Murah", startRatio: 0.68, endRatio: 0.84, targetKey: "act-4", keyword: "gerakan pangan" },
-      { id: "c3m06-5", label: "Capaian 99,50%", startRatio: 0.84, endRatio: 1.0, targetKey: "kpi", keyword: "capaian 99,50" },
+      { id: "c3m06-0", label: "Intervensi Berdaya", startRatio: 0.0, endRatio: 0.07, targetKey: "intervensi", keyword: "berdaya pangan" },
+      { id: "c3m06-1", label: "1. Benih 20 Ton", startRatio: 0.07, endRatio: 0.16, targetKey: "act-0", keyword: "benih 20" },
+      { id: "c3m06-2", label: "3. Irigasi Permukaan", startRatio: 0.16, endRatio: 0.35, targetKey: "act-2", keyword: "irigasi 499" },
+      { id: "c3m06-3", label: "4. Serap Gabah", startRatio: 0.35, endRatio: 0.59, targetKey: "act-3", keyword: "gabah bulog" },
+      { id: "c3m06-4", label: "5. Pangan Murah", startRatio: 0.59, endRatio: 0.68, targetKey: "act-4", keyword: "gerakan pangan" },
+      { id: "c3m06-5", label: "Capaian 99,50%", startRatio: 0.68, endRatio: 1.0, targetKey: "kpi", keyword: "capaian 99,50" },
     ],
   },
   {
@@ -992,12 +992,12 @@ export const SCENES_3MIN: SceneItem[] = [
     defaultNarration:
       "Berdaya Lokal. Pelatihan kerja 144 orang. Job fair online. Pasar kerja 2.900 orang. 525 UMKM. Capaian 99,99%, 4,30 miliar.",
     cues: [
-      { id: "c3m07-0", label: "Intervensi Berdaya", startRatio: 0.0, endRatio: 0.16, targetKey: "intervensi", keyword: "berdaya lokal" },
-      { id: "c3m07-1", label: "1. Pelatihan Kerja", startRatio: 0.16, endRatio: 0.34, targetKey: "act-0", keyword: "pelatihan kerja" },
-      { id: "c3m07-2", label: "3. Job Fair Online", startRatio: 0.34, endRatio: 0.49, targetKey: "act-2", keyword: "job fair" },
-      { id: "c3m07-3", label: "4. Pasar Kerja", startRatio: 0.49, endRatio: 0.68, targetKey: "act-3", keyword: "pasar kerja" },
-      { id: "c3m07-4", label: "5. 525 UMKM", startRatio: 0.68, endRatio: 0.84, targetKey: "act-4", keyword: "525 umkm" },
-      { id: "c3m07-5", label: "Capaian 99,99%", startRatio: 0.84, endRatio: 1.0, targetKey: "kpi", keyword: "capaian 99,99" },
+      { id: "c3m07-0", label: "Intervensi Berdaya", startRatio: 0.0, endRatio: 0.07, targetKey: "intervensi", keyword: "berdaya lokal" },
+      { id: "c3m07-1", label: "1. Pelatihan Kerja", startRatio: 0.07, endRatio: 0.26, targetKey: "act-0", keyword: "pelatihan kerja" },
+      { id: "c3m07-2", label: "3. Job Fair Online", startRatio: 0.26, endRatio: 0.34, targetKey: "act-2", keyword: "job fair" },
+      { id: "c3m07-3", label: "4. Pasar Kerja", startRatio: 0.34, endRatio: 0.5, targetKey: "act-3", keyword: "pasar kerja" },
+      { id: "c3m07-4", label: "5. 525 UMKM", startRatio: 0.5, endRatio: 0.66, targetKey: "act-4", keyword: "525 umkm" },
+      { id: "c3m07-5", label: "Capaian 99,99%", startRatio: 0.66, endRatio: 1.0, targetKey: "kpi", keyword: "capaian 99,99" },
     ],
   },
   {
@@ -1008,18 +1008,18 @@ export const SCENES_3MIN: SceneItem[] = [
     subtitle: "Pilar 03 · Intervensi Berdaya infrastruktur & wisata (poin urut)",
     kind: "pillar-detail",
     pillarId: "pacu",
-    durationSec: 17,
+    durationSec: 16,
     accentHex: "#38bdf8",
     photo: "/assets/aistudio/Berdaya_Pacu_352f83a6.jpg",
     defaultNarration:
       "Berdaya Pacu. Sarana 9 kelurahan. Jalan 30 kilometer. 3.500 perlengkapan jalan. 8 jembatan. Capaian 99,31%, 11,39 miliar.",
     cues: [
-      { id: "c3m08-0", label: "Intervensi Berdaya", startRatio: 0.0, endRatio: 0.16, targetKey: "intervensi", keyword: "berdaya pacu" },
-      { id: "c3m08-1", label: "1. Sarpras 9 Kel.", startRatio: 0.16, endRatio: 0.33, targetKey: "act-0", keyword: "sarana 9 kelurahan" },
-      { id: "c3m08-2", label: "2. Jalan 30 km", startRatio: 0.33, endRatio: 0.49, targetKey: "act-1", keyword: "jalan 30" },
-      { id: "c3m08-3", label: "3. 3.500 Perlengkapan", startRatio: 0.49, endRatio: 0.69, targetKey: "act-2", keyword: "3.500 perlengkapan" },
-      { id: "c3m08-4", label: "4. 8 Jembatan", startRatio: 0.69, endRatio: 0.84, targetKey: "act-3", keyword: "8 jembatan" },
-      { id: "c3m08-5", label: "Capaian 99,31%", startRatio: 0.84, endRatio: 1.0, targetKey: "kpi", keyword: "capaian 99,31" },
+      { id: "c3m08-0", label: "Intervensi Berdaya", startRatio: 0.0, endRatio: 0.08, targetKey: "intervensi", keyword: "berdaya pacu" },
+      { id: "c3m08-1", label: "1. Sarpras 9 Kel.", startRatio: 0.08, endRatio: 0.2, targetKey: "act-0", keyword: "sarana 9 kelurahan" },
+      { id: "c3m08-2", label: "2. Jalan 30 km", startRatio: 0.2, endRatio: 0.34, targetKey: "act-1", keyword: "jalan 30" },
+      { id: "c3m08-3", label: "3. 3.500 Perlengkapan", startRatio: 0.34, endRatio: 0.52, targetKey: "act-2", keyword: "3.500 perlengkapan" },
+      { id: "c3m08-4", label: "4. 8 Jembatan", startRatio: 0.52, endRatio: 0.61, targetKey: "act-3", keyword: "8 jembatan" },
+      { id: "c3m08-5", label: "Capaian 99,31%", startRatio: 0.61, endRatio: 1.0, targetKey: "kpi", keyword: "capaian 99,31" },
     ],
   },
   {
@@ -1030,19 +1030,19 @@ export const SCENES_3MIN: SceneItem[] = [
     subtitle: "Pilar 04 · Intervensi Berdaya pendidikan & karakter (poin urut)",
     kind: "pillar-detail",
     pillarId: "didik",
-    durationSec: 22,
+    durationSec: 21,
     accentHex: "#a78bfa",
     photo: "/assets/aistudio/Berdaya_Didik-Berdaya_Didik_Bantuan_Pendidikan_1_Juta_Per-Siswa_f5ece843.jpg",
     defaultNarration:
       "Berdaya Didik. 1.400 Guru Diniyah. 3.060 Guru RA. 189 PAUD. 8.316 Imam dan Muazin. Beasiswa santri. Capaian 98,44%, 10,77 miliar.",
     cues: [
-      { id: "c3m09-0", label: "Intervensi Berdaya", startRatio: 0.0, endRatio: 0.14, targetKey: "intervensi", keyword: "berdaya didik" },
-      { id: "c3m09-1", label: "1. Guru Diniyah", startRatio: 0.14, endRatio: 0.29, targetKey: "act-0", keyword: "1.400 guru" },
-      { id: "c3m09-2", label: "2. Guru RA", startRatio: 0.29, endRatio: 0.44, targetKey: "act-1", keyword: "3.060 guru" },
-      { id: "c3m09-3", label: "4. 189 PAUD", startRatio: 0.44, endRatio: 0.56, targetKey: "act-3", keyword: "189 paud" },
-      { id: "c3m09-4", label: "5. Imam & Muazin", startRatio: 0.56, endRatio: 0.72, targetKey: "act-4", keyword: "8.316 imam" },
-      { id: "c3m09-5", label: "6. Beasiswa", startRatio: 0.72, endRatio: 0.85, targetKey: "act-5", keyword: "beasiswa santri" },
-      { id: "c3m09-6", label: "Capaian 98,44%", startRatio: 0.85, endRatio: 1.0, targetKey: "kpi", keyword: "capaian 98,44" },
+      { id: "c3m09-0", label: "Intervensi Berdaya", startRatio: 0.0, endRatio: 0.06, targetKey: "intervensi", keyword: "berdaya didik" },
+      { id: "c3m09-1", label: "1. Guru Diniyah", startRatio: 0.06, endRatio: 0.18, targetKey: "act-0", keyword: "1.400 guru" },
+      { id: "c3m09-2", label: "2. Guru RA", startRatio: 0.18, endRatio: 0.31, targetKey: "act-1", keyword: "3.060 guru" },
+      { id: "c3m09-3", label: "4. 189 PAUD", startRatio: 0.31, endRatio: 0.46, targetKey: "act-3", keyword: "189 paud" },
+      { id: "c3m09-4", label: "5. Imam & Muazin", startRatio: 0.46, endRatio: 0.63, targetKey: "act-4", keyword: "8.316 imam" },
+      { id: "c3m09-5", label: "6. Beasiswa", startRatio: 0.63, endRatio: 0.7, targetKey: "act-5", keyword: "beasiswa santri" },
+      { id: "c3m09-6", label: "Capaian 98,44%", startRatio: 0.7, endRatio: 1.0, targetKey: "kpi", keyword: "capaian 98,44" },
     ],
   },
   {
@@ -1053,18 +1053,18 @@ export const SCENES_3MIN: SceneItem[] = [
     subtitle: "Pilar 05 · Intervensi Berdaya kesehatan & sosial (poin urut)",
     kind: "pillar-detail",
     pillarId: "tahan",
-    durationSec: 19,
+    durationSec: 18,
     accentHex: "#fb7185",
     photo: "/assets/banjar/pilar_05_tahan.jpg",
     defaultNarration:
       "Berdaya Tahan. BPJS 49.000 orang. Gizi 2.032 warga. Insentif RT dan RW. 10 Puskesmas. Capaian 98,44%, 33,33 miliar.",
     cues: [
-      { id: "c3m10-0", label: "Intervensi Berdaya", startRatio: 0.0, endRatio: 0.16, targetKey: "intervensi", keyword: "berdaya tahan" },
-      { id: "c3m10-1", label: "1. BPJS 49.000", startRatio: 0.16, endRatio: 0.34, targetKey: "act-0", keyword: "bpjs 49.000" },
-      { id: "c3m10-2", label: "2. Gizi 2.032", startRatio: 0.34, endRatio: 0.52, targetKey: "act-1", keyword: "gizi 2.032" },
-      { id: "c3m10-3", label: "3. Insentif RT-RW", startRatio: 0.52, endRatio: 0.68, targetKey: "act-2", keyword: "insentif rt" },
-      { id: "c3m10-4", label: "6. Menular & PTM", startRatio: 0.68, endRatio: 0.84, targetKey: "act-5", keyword: "10 puskesmas" },
-      { id: "c3m10-5", label: "Capaian 98,44%", startRatio: 0.84, endRatio: 1.0, targetKey: "kpi", keyword: "capaian 98,44" },
+      { id: "c3m10-0", label: "Intervensi Berdaya", startRatio: 0.0, endRatio: 0.07, targetKey: "intervensi", keyword: "berdaya tahan" },
+      { id: "c3m10-1", label: "1. BPJS 49.000", startRatio: 0.07, endRatio: 0.26, targetKey: "act-0", keyword: "bpjs 49.000" },
+      { id: "c3m10-2", label: "2. Gizi 2.032", startRatio: 0.26, endRatio: 0.41, targetKey: "act-1", keyword: "gizi 2.032" },
+      { id: "c3m10-3", label: "3. Insentif RT-RW", startRatio: 0.41, endRatio: 0.54, targetKey: "act-2", keyword: "insentif rt" },
+      { id: "c3m10-4", label: "6. Menular & PTM", startRatio: 0.54, endRatio: 0.63, targetKey: "act-5", keyword: "10 puskesmas" },
+      { id: "c3m10-5", label: "Capaian 98,44%", startRatio: 0.63, endRatio: 1.0, targetKey: "kpi", keyword: "capaian 98,44" },
     ],
   },
   {
@@ -1081,13 +1081,13 @@ export const SCENES_3MIN: SceneItem[] = [
     defaultNarration:
       "Berdaya Bantu. Permakanan 1.564 orang. 115 Rumah Layak Huni. BPJS 8.365 dhuafa. Bansos 7.320 keluarga. Modal usaha 613 warga. Capaian 98,43%, 11,46 miliar.",
     cues: [
-      { id: "c3m11-0", label: "Intervensi Berdaya", startRatio: 0.0, endRatio: 0.14, targetKey: "intervensi", keyword: "berdaya bantu" },
-      { id: "c3m11-1", label: "2. Permakanan", startRatio: 0.14, endRatio: 0.3, targetKey: "act-1", keyword: "permakanan 1.564" },
-      { id: "c3m11-2", label: "4. 115 RTLH", startRatio: 0.3, endRatio: 0.44, targetKey: "act-3", keyword: "115 rumah" },
-      { id: "c3m11-3", label: "6. BPJS Dhuafa", startRatio: 0.44, endRatio: 0.59, targetKey: "act-5", keyword: "bpjs 8.365" },
-      { id: "c3m11-4", label: "7. Bansos 7.320", startRatio: 0.59, endRatio: 0.72, targetKey: "act-6", keyword: "bansos 7.320" },
-      { id: "c3m11-5", label: "8. Modal Mikro", startRatio: 0.72, endRatio: 0.85, targetKey: "act-7", keyword: "modal usaha" },
-      { id: "c3m11-6", label: "Capaian 98,43%", startRatio: 0.85, endRatio: 1.0, targetKey: "kpi", keyword: "capaian 98,43" },
+      { id: "c3m11-0", label: "Intervensi Berdaya", startRatio: 0.0, endRatio: 0.05, targetKey: "intervensi", keyword: "berdaya bantu" },
+      { id: "c3m11-1", label: "2. Permakanan", startRatio: 0.05, endRatio: 0.21, targetKey: "act-1", keyword: "permakanan 1.564" },
+      { id: "c3m11-2", label: "4. 115 RTLH", startRatio: 0.21, endRatio: 0.32, targetKey: "act-3", keyword: "115 rumah" },
+      { id: "c3m11-3", label: "6. BPJS Dhuafa", startRatio: 0.32, endRatio: 0.49, targetKey: "act-5", keyword: "bpjs 8.365" },
+      { id: "c3m11-4", label: "7. Bansos 7.320", startRatio: 0.49, endRatio: 0.64, targetKey: "act-6", keyword: "bansos 7.320" },
+      { id: "c3m11-5", label: "8. Modal Mikro", startRatio: 0.64, endRatio: 0.75, targetKey: "act-7", keyword: "modal usaha" },
+      { id: "c3m11-6", label: "Capaian 98,43%", startRatio: 0.75, endRatio: 1.0, targetKey: "kpi", keyword: "capaian 98,43" },
     ],
   },
   {
@@ -1103,8 +1103,8 @@ export const SCENES_3MIN: SceneItem[] = [
     defaultNarration:
       "Bersama membangun Kota Banjar di Jawa Barat. Banjar Berdaya, Bangun Masagi!",
     cues: [
-      { id: "c3m12-1", label: "Sinergi & Rekap", startRatio: 0.0, endRatio: 0.56, targetKey: "summary", keyword: "bersama membangun" },
-      { id: "c3m12-2", label: "Banjar Berdaya", startRatio: 0.56, endRatio: 1.0, targetKey: "tagline", keyword: "banjar berdaya" },
+      { id: "c3m12-1", label: "Sinergi & Rekap", startRatio: 0.0, endRatio: 0.57, targetKey: "summary", keyword: "bersama membangun" },
+      { id: "c3m12-2", label: "Banjar Berdaya", startRatio: 0.57, endRatio: 1.0, targetKey: "tagline", keyword: "banjar berdaya" },
     ],
   },
 ];
