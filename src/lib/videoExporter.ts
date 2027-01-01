@@ -242,7 +242,7 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
     preset,
     includeMusic,
     includeSubtitles,
-    durationMode = "6m",
+    durationMode = "3m",
     signal,
     onProgress,
   } = options;
@@ -604,11 +604,11 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
     const padX = isVertical ? 28 : 40;
     const headerH = isVertical ? 64 : 62;
     drawCrestBadge(ctx, images.get(ASSETS.lambangKota), padX, 8, 42, 48, 9, 4);
-    ctx.font = `700 ${isVertical ? 16 : 19}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.font = `800 ${isVertical ? 18 : 24}px "Plus Jakarta Sans", system-ui, sans-serif`;
     ctx.fillStyle = "#ffffff";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText("Kaleidoskop Capaian Kinerja Kota Banjar 2026", padX + 56, 32, W * 0.56);
+    ctx.fillText("Kaleidoskop Capaian Kinerja Kota Banjar 2026", padX + 56, 32, W * 0.62);
 
     ctx.textAlign = "right";
     ctx.font = `700 ${isVertical ? 14 : 16.5}px "DM Sans", sans-serif`;
@@ -649,12 +649,12 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
 
       drawCrestBadge(ctx, images.get(ASSETS.lambangKota), titleRect.x, titleRect.y, 68, 78, 13, 7);
       ctx.textAlign = "left";
-      ctx.font = `700 18.5px "DM Sans", sans-serif`;
+      ctx.font = `800 26px "DM Sans", sans-serif`;
       ctx.fillStyle = "#f6d57a";
-      ctx.fillText("Pemerintah Kota Banjar", titleRect.x + 84, titleRect.y + 28);
-      ctx.font = `600 16px "DM Sans", sans-serif`;
-      ctx.fillStyle = "#e4e0d5";
-      ctx.fillText("Provinsi Jawa Barat", titleRect.x + 84, titleRect.y + 52);
+      ctx.fillText("Pemerintah Kota Banjar", titleRect.x + 84, titleRect.y + 24);
+      ctx.font = `700 20px "DM Sans", sans-serif`;
+      ctx.fillStyle = "#f5f3ee";
+      ctx.fillText("Provinsi Jawa Barat", titleRect.x + 84, titleRect.y + 54);
 
       ctx.font = `800 ${isVertical ? 46 : 64}px "Plus Jakarta Sans", sans-serif`;
       ctx.fillStyle = "#ffffff";
@@ -698,49 +698,58 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
         : { x: padX + bodyW * 0.56, y: bodyTop + 18, w: bodyW * 0.43, h: bodyH - 22, align: "top" };
       targets.set("leaders", leadRect);
 
-      // Equalized side-by-side heights — draw Wakil first so Wali Kota (left) stands clearly in front
-      const figH = leadRect.h - 46;
+      // Draw Wakil slightly behind and matched in size so Wali Kota steps gently forward
+      const nameBoxH = 58;
+      const figH = leadRect.h - nameBoxH - 4;
       const halfW = leadRect.w * 0.54;
       ctx.save();
-      ctx.shadowColor = "rgba(0,0,0,0.65)";
-      ctx.shadowBlur = 16;
+      ctx.globalAlpha = 0.94;
+      ctx.shadowColor = "rgba(0,0,0,0.6)";
+      ctx.shadowBlur = 12;
       drawContainImage(
         ctx,
         images.get(ASSETS.wakilWalikota),
-        leadRect.x + leadRect.w - halfW - 4,
-        leadRect.y - Math.round(figH * 0.016),
-        halfW,
-        Math.round(figH * 1.016),
+        leadRect.x + leadRect.w - halfW * 0.97 + 4,
+        leadRect.y + Math.round(figH * 0.06),
+        halfW * 0.97,
+        Math.round(figH * 0.94),
         { bottomAlign: true }
       );
       ctx.restore();
       ctx.save();
-      ctx.shadowColor = "rgba(0,0,0,0.82)";
-      ctx.shadowBlur = 22;
+      ctx.shadowColor = "rgba(0,0,0,0.92)";
+      ctx.shadowBlur = 28;
       drawContainImage(
         ctx,
         images.get(ASSETS.walikota),
-        leadRect.x + 12,
-        leadRect.y - 6,
-        halfW * 1.02,
-        figH + 6,
+        leadRect.x + Math.round(leadRect.w * 0.05),
+        leadRect.y + Math.round(figH * 0.02),
+        halfW * 1.03,
+        Math.round(figH * 0.98),
         { bottomAlign: true }
       );
       ctx.restore();
-      ctx.fillStyle = "rgba(8,8,10,0.92)";
-      roundRectPath(ctx, leadRect.x + 6, leadRect.y + leadRect.h - 40, leadRect.w - 12, 36, 8);
+      const boxY = leadRect.y + leadRect.h - nameBoxH;
+      ctx.fillStyle = "rgba(8,8,10,0.94)";
+      roundRectPath(ctx, leadRect.x + 4, boxY, leadRect.w - 8, nameBoxH - 2, 10);
       ctx.fill();
-      ctx.strokeStyle = activeTarget === "leaders" ? "#f0c869" : "rgba(212,166,74,0.55)";
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = activeTarget === "leaders" ? "#f0c869" : "rgba(212,166,74,0.58)";
+      ctx.lineWidth = 2;
       ctx.stroke();
       ctx.textAlign = "center";
-      ctx.font = `700 ${isVertical ? 13 : 13.5}px "DM Sans", sans-serif`;
+      ctx.font = `700 ${isVertical ? 16 : 17.5}px "DM Sans", sans-serif`;
       ctx.fillStyle = "#f8e1a6";
       ctx.fillText(
-        "Wali Kota Ir. H. Sudarsono & Wakil Wali Kota Dr. H. Supriana, M.Pd.",
+        "Wali Kota Ir. H. Sudarsono",
         leadRect.x + leadRect.w / 2,
-        leadRect.y + leadRect.h - 22,
-        leadRect.w - 24
+        boxY + 19,
+        leadRect.w - 22
+      );
+      ctx.fillText(
+        "Wakil Wali Kota Dr. H. Supriana, M.Pd.",
+        leadRect.x + leadRect.w / 2,
+        boxY + 41,
+        leadRect.w - 22
       );
     }
 
@@ -752,7 +761,7 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
       ctx.fillText("Posisi Geografis · Provinsi Jawa Barat", padX, bodyTop + 14);
       ctx.font = `800 ${isVertical ? 30 : 38}px "Plus Jakarta Sans", sans-serif`;
       ctx.fillStyle = "#ffffff";
-      ctx.fillText("Kota Banjar, Bagian dari Jawa Barat", padX, bodyTop + 46);
+      ctx.fillText("Peta Kota Banjar", padX, bodyTop + 46);
 
       const mTop = bodyTop + 72;
       const mH = bodyH - 102;
@@ -805,7 +814,7 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
       ctx.lineWidth = activeTarget !== "jabar" ? 2.5 : 1;
       ctx.stroke();
       ctx.fillStyle = "#f5f3ee";
-      ctx.fillText("2. Peta Administratif Kota Banjar", bBox.x + 14, bBox.y + 20);
+      ctx.fillText("2. Peta Kota Banjar", bBox.x + 14, bBox.y + 20);
 
       const bPad = 18;
       const bMaxW = bBox.w - bPad * 2;

@@ -23,7 +23,7 @@ export interface AcousticPresetInfo {
 export const INTER_SCENE_PAUSE_SEC = 0;
 export const SCENE_TRANSITION_SEC = 0.34;
 export const NARRATION_PLAYBACK_RATE = 1.04;
-export const NARRATION_PLAYBACK_RATE_3M = 1.14;
+export const NARRATION_PLAYBACK_RATE_3M = 1.05;
 
 export function getPlaybackRateForMode(mode: "6m" | "3m" = "6m"): number {
   return mode === "3m" ? NARRATION_PLAYBACK_RATE_3M : NARRATION_PLAYBACK_RATE;
@@ -38,7 +38,7 @@ export function estimateLocalSpeechDuration(
   if (!spoken) return 4;
   const { total } = buildSpokenWeightMap(spoken);
   const baseRate = getPlaybackRateForMode(durationMode);
-  const rate = voiceId === "Charon" ? baseRate : Math.max(0.95, baseRate - 0.06);
+  const rate = voiceId === "Charon" ? baseRate : Math.max(0.95, baseRate - 0.03);
   return Math.max(3, total / (14.2 * rate));
 }
 
@@ -64,9 +64,9 @@ export const MALE_VOICE_OPTIONS: MaleVoiceOption[] = [
 // Deep resonant adult male voice style direction strictly locked across the entire continuous video
 export const MALE_VOICE_STYLE: Record<MaleVoiceId, string> = {
   Fenrir:
-    "Deep resonant adult Indonesian male theatrical narrator. Rich low chest bass, warm dark hall resonance, broadcast-compressed authoritative tone, crisp medium-fast tempo, razor-clear on every number and item, seamless continuous intonation with no trailing pauses, exact same male voice every slide. Read verbatim.",
+    "Deep resonant adult Indonesian male theatrical narrator. Rich low chest bass, warm dark hall resonance, broadcast-compressed authoritative tone, calm measured unhurried tempo with natural breathing pauses at periods, crystal clear on every number and item, exact same male voice every slide. Read verbatim.",
   Charon:
-    "Deep warm baritone Indonesian male theatrical narrator. Focused broadcast-compressed authoritative tone, firm warm resonance, crisp medium-fast tempo, razor-clear on every number and item, seamless continuous intonation with no trailing pauses, exact same male baritone voice every slide. Read verbatim.",
+    "Deep warm baritone Indonesian male theatrical narrator. Focused broadcast-compressed authoritative tone, firm warm resonance, calm measured unhurried tempo with natural breathing pauses at periods, crystal clear on every number and item, exact same male baritone voice every slide. Read verbatim.",
 };
 
 export interface BroadcastDspParams {
@@ -196,12 +196,14 @@ export const ACOUSTIC_PRESETS: AcousticPresetInfo[] = [
   },
 ];
 
-// Keep script verbatim as written except stripping [stage headers] and expanding standalone TPT
-// so Tingkat Pengangguran Terbuka is never abbreviated aloud.
+// Keep script verbatim as written except stripping [stage headers], expanding standalone TPT,
+// and applying standard Indonesian pronunciation for PAUD (pa ud) and RA (er a).
 export function normalizeForSpeech(text: string): string {
   return text
     .replace(/\[[^\]]*\]/g, " ")
     .replace(/\bTPT\b/g, "Tingkat Pengangguran Terbuka")
+    .replace(/\bPAUD\b/gi, "pa ud")
+    .replace(/\bRA\b/g, "er a")
     .replace(/\s{2,}/g, " ")
     .trim();
 }
@@ -1377,7 +1379,7 @@ class KaleidoskopAudioEngine {
     // Distinct strictly locked pitch & cadence per selected male persona
     const isCharon = voiceId === "Charon";
     const baseRate = getPlaybackRateForMode(this.currentDurationMode);
-    const rate = isCharon ? baseRate : Math.max(0.95, baseRate - 0.06);
+    const rate = isCharon ? baseRate : Math.max(0.95, baseRate - 0.03);
     utterance.rate = rate;
     utterance.pitch = isCharon
       ? this.lockedLocalIsFemaleFallback

@@ -192,7 +192,7 @@ export function CinemaStage({
               className="h-7 w-6 sm:h-9 sm:w-7 lg:h-10 lg:w-8 object-contain"
             />
           </div>
-          <span className="text-xs sm:text-sm lg:text-base font-bold tracking-wide text-white truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]">
+          <span className="text-sm sm:text-base lg:text-xl xl:text-[1.35rem] font-extrabold tracking-tight text-white truncate drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
             Kaleidoskop Capaian Kinerja Kota Banjar 2026
           </span>
         </div>
@@ -269,9 +269,9 @@ export function CinemaStage({
                       className="h-11 w-9 sm:h-14 sm:w-11 lg:h-16 lg:w-13 object-contain"
                     />
                   </div>
-                  <div className="text-xs sm:text-sm lg:text-base text-[#f6d57a] font-bold tracking-wide leading-snug">
+                  <div className="text-sm sm:text-lg lg:text-2xl text-[#f6d57a] font-extrabold tracking-wide leading-tight drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]">
                     Pemerintah Kota Banjar
-                    <span className="block text-xs sm:text-sm lg:text-base font-semibold text-[#f1ede2]">
+                    <span className="block text-xs sm:text-base lg:text-lg font-bold text-[#f5f3ee]">
                       Provinsi Jawa Barat
                     </span>
                   </div>
@@ -284,7 +284,7 @@ export function CinemaStage({
                   Banjar Berdaya{" "}
                   <span className="text-gold-gradient">Bangun Masagi</span>
                 </h1>
-                <p className="mt-2 sm:mt-3 text-xs sm:text-sm lg:text-base font-medium text-[#f1ede2] max-w-xl leading-snug">
+                <p className="mt-2 sm:mt-3 text-xs sm:text-sm lg:text-[17px] font-medium text-[#f1ede2] max-w-xl leading-snug">
                   Kaleidoskop capaian kinerja enam pilar pembangunan per 31 Desember 2026 — mewujudkan Kota Banjar maju, adil, sejahtera, agamis, dan inovatif.
                 </p>
 
@@ -317,13 +317,13 @@ export function CinemaStage({
                     : "translate-y-2 opacity-85"
                 }`}
               >
-                <div className="relative grid grid-cols-2 items-end justify-items-center h-full w-full pb-8 sm:pb-10">
+                <div className="relative grid grid-cols-2 items-end justify-items-center h-full w-full pb-12 sm:pb-14">
                   <div className="relative z-20 flex h-full w-full items-end justify-center overflow-visible">
                     <img
                       src={ASSETS.walikota}
                       alt="Wali Kota Banjar Ir. H. Sudarsono"
                       referrerPolicy="no-referrer"
-                      className="h-[98%] max-w-[118%] w-auto object-contain object-bottom translate-x-2.5 sm:translate-x-4 drop-shadow-[0_14px_30px_rgba(0,0,0,0.92)]"
+                      className="h-[98%] max-w-[114%] w-auto object-contain object-bottom scale-[1.03] origin-bottom translate-x-4 sm:translate-x-6 drop-shadow-[0_16px_30px_rgba(0,0,0,0.95)]"
                     />
                   </div>
                   <div className="relative z-10 flex h-full w-full items-end justify-center overflow-visible">
@@ -331,19 +331,23 @@ export function CinemaStage({
                       src={ASSETS.wakilWalikota}
                       alt="Wakil Wali Kota Banjar Dr. H. Supriana, M.Pd."
                       referrerPolicy="no-referrer"
-                      className="h-[96%] max-w-[116%] w-auto object-contain object-bottom scale-[1.016] origin-bottom -translate-x-1.5 sm:-translate-x-2.5 drop-shadow-[0_10px_24px_rgba(0,0,0,0.85)]"
+                      className="h-[94%] max-w-[110%] w-auto object-contain object-bottom origin-bottom -translate-x-1 sm:-translate-x-2 brightness-[0.92] drop-shadow-[0_10px_20px_rgba(0,0,0,0.8)]"
                     />
                   </div>
                 </div>
                 <div
-                  className={`absolute z-30 bottom-1.5 inset-x-0.5 text-center bg-[#08080a]/92 backdrop-blur-sm border rounded-lg py-1.5 px-3 text-xs sm:text-[13.5px] font-semibold leading-snug text-[#ffffff] transition-all ${
+                  className={`absolute z-30 bottom-1 inset-x-0.5 sm:inset-x-1 text-center bg-[#08080a]/94 backdrop-blur-sm border rounded-xl py-1.5 sm:py-2 px-3 sm:px-4 leading-snug text-[#ffffff] transition-all ${
                     activeTarget === "leaders"
-                      ? "border-[#f0c869] shadow-[0_0_16px_rgba(212,166,74,0.45)]"
-                      : "border-[#d4a64a]/50"
+                      ? "border-[#f0c869] shadow-[0_0_18px_rgba(212,166,74,0.48)]"
+                      : "border-[#d4a64a]/55"
                   }`}
                 >
-                  Wali Kota <span className="font-bold text-[#f8e1a6]">Ir. H. Sudarsono</span> &amp; Wakil Wali Kota{" "}
-                  <span className="font-bold text-[#f8e1a6]">Dr. H. Supriana, M.Pd.</span>
+                  <div className="text-[11px] sm:text-sm lg:text-[15.5px] font-bold tracking-tight whitespace-nowrap">
+                    Wali Kota <span className="font-extrabold text-[#f8e1a6]">Ir. H. Sudarsono</span>
+                  </div>
+                  <div className="text-[11px] sm:text-sm lg:text-[15.5px] font-bold tracking-tight whitespace-nowrap mt-0.5">
+                    Wakil Wali Kota <span className="font-extrabold text-[#f8e1a6]">Dr. H. Supriana, M.Pd.</span>
+                  </div>
                 </div>
               </div>
             </div>

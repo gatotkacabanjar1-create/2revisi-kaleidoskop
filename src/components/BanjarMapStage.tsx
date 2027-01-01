@@ -34,7 +34,7 @@ export function BanjarMapStage({
               isVertical ? "text-2xl" : "text-2xl sm:text-3xl lg:text-4xl"
             }`}
           >
-            Kota Banjar, Bagian dari Jawa Barat
+            Peta Kota Banjar
           </h2>
         </div>
         <div className="text-xs sm:text-sm font-medium text-[#d4d0c5] hidden sm:block">
@@ -170,7 +170,7 @@ export function BanjarMapStage({
           }`}
         >
           <div className="flex items-center justify-between text-xs sm:text-sm font-bold">
-            <span className="text-[#f5f3ee]">2. Peta Administratif Kota Banjar</span>
+            <span className="text-[#f5f3ee]">2. Peta Kota Banjar</span>
             <span className="font-mono text-[#f0c869]">
               {activeDistrict ? activeDistrict.name : "4 Kecamatan"}
             </span>

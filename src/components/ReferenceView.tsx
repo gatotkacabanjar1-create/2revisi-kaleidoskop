@@ -127,12 +127,12 @@ export function ReferenceView() {
           <div className="rounded-lg border border-[#f5f3ee]/10 bg-[#0b0b0f] p-3 space-y-2">
             <img
               src={ASSETS.mapBanjarOriginal}
-              alt="Peta Administratif Kota Banjar asli"
+              alt="Peta Kota Banjar"
               referrerPolicy="no-referrer"
               className="w-full max-h-60 object-contain rounded bg-white p-2"
             />
             <div className="text-xs text-[#c7c3b8]">
-              Peta Administratif Kota Banjar: Kec. Banjar, Kec. Purwaharja, Kec. Pataruman, dan Kec. Langensari.
+              Peta Kota Banjar: Kec. Banjar, Kec. Purwaharja, Kec. Pataruman, dan Kec. Langensari.
             </div>
           </div>
         </div>

@@ -41,24 +41,36 @@ const DEFAULT_CONFIG: TTSConfig = {
 
 const MALE_VOICE_STYLE: Record<"Fenrir" | "Charon", string> = {
   Fenrir:
-    "Deep resonant adult Indonesian male theatrical narrator. Rich low chest bass, warm dark hall resonance, broadcast-compressed authoritative tone, crisp medium-fast tempo, razor-clear on every number and item, seamless continuous intonation with no trailing pauses, exact same male voice every slide. Read verbatim.",
+    "Deep resonant adult Indonesian male theatrical narrator. Rich low chest bass, warm dark hall resonance, broadcast-compressed authoritative tone, calm measured unhurried tempo with natural breathing pauses at periods, crystal clear on every number and item, exact same male voice every slide. Read verbatim.",
   Charon:
-    "Deep warm baritone Indonesian male theatrical narrator. Focused broadcast-compressed authoritative tone, firm warm resonance, crisp medium-fast tempo, razor-clear on every number and item, seamless continuous intonation with no trailing pauses, exact same male baritone voice every slide. Read verbatim.",
+    "Deep warm baritone Indonesian male theatrical narrator. Focused broadcast-compressed authoritative tone, firm warm resonance, calm measured unhurried tempo with natural breathing pauses at periods, crystal clear on every number and item, exact same male baritone voice every slide. Read verbatim.",
 };
 
 function normalizeNarrationText(text: string): string {
   return text
     .replace(/\[[^\]]*\]/g, " ")
     .replace(/\bTPT\b/g, "Tingkat Pengangguran Terbuka")
+    .replace(/\bPAUD\b/gi, "pa-ud")
+    .replace(/\bRA\b/g, "er-a")
     .replace(/\s{2,}/g, " ")
     .trim();
 }
 
 function buildVoiceStyle(text: string, voice: "Fenrir" | "Charon"): string {
-  const baseStyle = MALE_VOICE_STYLE[voice];
-  return text.toLowerCase().includes("gabah")
-    ? `${baseStyle} Pronounce 'gabah' as ga-bah.`
-    : baseStyle;
+  const hints: string[] = [];
+  const low = text.toLowerCase();
+  if (low.includes("gabah")) {
+    hints.push("Pronounce 'gabah' as ga-bah.");
+  }
+  if (/\bpa[-\s]?ud\b/i.test(text)) {
+    hints.push("Pronounce 'pa-ud' (PAUD, Pendidikan Anak Usia Dini) as two crisp separate Indonesian syllables 'pa' then 'ud', never blended as a diphthong like 'powd'/'paut' and never spelled letter-by-letter.");
+  }
+  if (/\bRA\b/.test(text) || /\ber[-\s]a\b/i.test(text)) {
+    hints.push("Pronounce 'er-a' (RA, Raudhatul Athfal) clearly using Indonesian letter names 'er' then 'a', never as the single word 'ra'.");
+  }
+  return hints.length > 0
+    ? `${MALE_VOICE_STYLE[voice]} ${hints.join(" ")}`
+    : MALE_VOICE_STYLE[voice];
 }
 
 // ============================================================================
@@ -244,7 +256,7 @@ export class TTSManager {
   // ============================================================================
 
   private getCacheKey(text: string, voice: string, style: string): string {
-    return crypto.createHash("sha256").update(`v9|${voice}|${style}|${text.trim()}`).digest("hex");
+    return crypto.createHash("sha256").update(`v11|${voice}|${style}|${text.trim()}`).digest("hex");
   }
 
   private resolveCachePath(cacheKey: string): string | null {

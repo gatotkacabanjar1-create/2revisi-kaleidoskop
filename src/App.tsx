@@ -47,8 +47,8 @@ import { ExportProgress, exportPresentationVideo } from "./lib/videoExporter";
 
 type AppTab = "panggung" | "storyboard" | "rekonsiliasi" | "referensi";
 
-const STORAGE_NARRATIONS_KEY = "banjar_berdaya_2026_narrations_v8";
-const STORAGE_PREFS_KEY = "banjar_berdaya_2026_prefs_v9";
+const STORAGE_NARRATIONS_KEY = "banjar_berdaya_2026_narrations_v11";
+const STORAGE_PREFS_KEY = "banjar_berdaya_2026_prefs_v10";
 
 function loadSavedNarrations(): Record<string, string> {
   try {
@@ -91,9 +91,7 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
 
   // Presentation & audio settings (default strictly locked to Pria Bariton Teater / Charon + Gema Teater)
-  const [durationMode, setDurationMode] = useState<VideoDurationMode>(
-    savedPrefs.durationMode === "3m" ? "3m" : "6m"
-  );
+  const durationMode: VideoDurationMode = "3m";
   const activeScenes = useMemo(() => getScenesForMode(durationMode), [durationMode]);
   const activeScenesRef = useRef(activeScenes);
   activeScenesRef.current = activeScenes;
@@ -765,25 +763,6 @@ export default function App() {
     window.setTimeout(() => setCopiedQuick(false), 1800);
   };
 
-  const handleSwitchDurationMode = (nextMode: VideoDurationMode) => {
-    if (nextMode === durationMode) return;
-    clearPendingAdvance();
-    setPlaying(false);
-    audioEngine.stopVoice();
-    audioEngine.stopMusicBed();
-    voicedSceneKeyRef.current = null;
-    pendingSeekRatioRef.current = 0;
-    nextLeadInSecRef.current = 0;
-    prevSceneIdRef.current = null;
-    setPrevScene(null);
-    setScrubPreviewSec(null);
-    setAudioProgressRatio(null);
-    setSceneIndex(0);
-    setSceneElapsedSec(0);
-    setWarmState({ running: false, current: 0, total: getScenesForMode(nextMode).length, notice: null });
-    setDurationMode(nextMode);
-  };
-
   const handleResetDefaults = () => {
     try {
       localStorage.removeItem(STORAGE_PREFS_KEY);
@@ -986,38 +965,16 @@ export default function App() {
                 <div className="text-xs text-[#a6a39a]">
                   Laporan Final 31 Desember 2026 · Efektivitas 99,02% · Realisasi Rp 82.900.855.332
                 </div>
-                <h1 className="mt-0.5 font-display text-xl sm:text-2xl font-bold tracking-tight text-white">
+                <h1 className="mt-0.5 font-display text-2xl sm:text-3xl lg:text-[2rem] font-extrabold tracking-tight text-white">
                   Kaleidoskop Capaian Kinerja Pemerintah Kota Banjar 2026
                 </h1>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {/* Duration mode toggle (6 Menit Lengkap / 3 Menit Ringkas) */}
-                <div className="inline-flex items-center gap-1 rounded-lg bg-[#121217] p-1 border border-[#d4a64a]/30 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchDurationMode("6m")}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                      durationMode === "6m"
-                        ? "bg-[#d4a64a] text-[#08080a] font-semibold"
-                        : "text-[#a6a39a] hover:text-white"
-                    }`}
-                  >
-                    <Clock className="h-3.5 w-3.5" />
-                    6 Menit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchDurationMode("3m")}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                      durationMode === "3m"
-                        ? "bg-[#d4a64a] text-[#08080a] font-semibold"
-                        : "text-[#a6a39a] hover:text-white"
-                    }`}
-                  >
-                    <Clock className="h-3.5 w-3.5" />
-                    3 Menit
-                  </button>
+                {/* Durasi terkunci maksimal 3 menit */}
+                <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#121217] px-3 py-1.5 border border-[#d4a64a]/35 shrink-0 text-xs font-semibold text-[#f2cf78] whitespace-nowrap">
+                  <Clock className="h-3.5 w-3.5" />
+                  Maks. 3 Menit
                 </div>
                 {/* Format terkunci lanskap 16:9 HD (tanpa mode potret) */}
                 <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#121217] px-3 py-1.5 border border-[#f5f3ee]/10 shrink-0 text-xs font-medium text-[#f2cf78]">
@@ -1373,7 +1330,7 @@ export default function App() {
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                     <div className="text-xs font-medium text-[#f5f3ee]">
-                      Karakter Suara Pria (Terkunci {durationMode === "3m" ? "3 Menit" : "6 Menit"})
+                      Karakter Suara Pria (Maks. 3 Menit)
                     </div>
                     <button
                       type="button"

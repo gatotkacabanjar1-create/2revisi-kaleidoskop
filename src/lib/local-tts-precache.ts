@@ -105,17 +105,27 @@ export class LocalTTSPreCacheManager {
   // ---------------------------------------------------------------------------
 
   getCacheKey(sceneId: string, text: string, voice: "Fenrir" | "Charon"): string {
-    // Must match server: v9|voice|style|text
+    // Must match server: v11|voice|style|text
     const style = voice === "Charon"
-      ? "Deep warm baritone Indonesian male theatrical narrator. Focused broadcast-compressed authoritative tone, firm warm resonance, crisp medium-fast tempo, razor-clear on every number and item, no dragging pauses, exact same male baritone voice every slide. Read verbatim."
-      : "Deep resonant adult Indonesian male theatrical narrator. Rich low chest bass, warm dark hall resonance, broadcast-compressed authoritative tone, crisp medium-fast tempo, crystal clear on every number, exact same male voice every slide. Read verbatim.";
-    
-    const hasGabah = text.toLowerCase().includes("gabah");
-    const finalStyle = hasGabah ? `${style} Pronounce 'gabah' as ga-bah.` : style;
-    
+      ? "Deep warm baritone Indonesian male theatrical narrator. Focused broadcast-compressed authoritative tone, firm warm resonance, calm measured unhurried tempo with natural breathing pauses at periods, crystal clear on every number and item, exact same male baritone voice every slide. Read verbatim."
+      : "Deep resonant adult Indonesian male theatrical narrator. Rich low chest bass, warm dark hall resonance, broadcast-compressed authoritative tone, calm measured unhurried tempo with natural breathing pauses at periods, crystal clear on every number and item, exact same male voice every slide. Read verbatim.";
+
+    const hints: string[] = [];
+    const low = text.toLowerCase();
+    if (low.includes("gabah")) {
+      hints.push("Pronounce 'gabah' as ga-bah.");
+    }
+    if (/\bpa[-\s]?ud\b/i.test(text)) {
+      hints.push("Pronounce 'pa-ud' (PAUD, Pendidikan Anak Usia Dini) as two crisp separate Indonesian syllables 'pa' then 'ud', never blended as a diphthong like 'powd'/'paut' and never spelled letter-by-letter.");
+    }
+    if (/\bRA\b/.test(text) || /\ber[-\s]a\b/i.test(text)) {
+      hints.push("Pronounce 'er-a' (RA, Raudhatul Athfal) clearly using Indonesian letter names 'er' then 'a', never as the single word 'ra'.");
+    }
+    const finalStyle = hints.length > 0 ? `${style} ${hints.join(" ")}` : style;
+
     // Simple hash for client-side (server uses crypto.createHash("sha256"))
     let hash = 0;
-    const str = `v9|${voice}|${finalStyle}|${text.trim()}`;
+    const str = `v11|${voice}|${finalStyle}|${text.trim()}`;
     for (let i = 0; i < str.length; i++) {
       hash = ((hash << 5) - hash) + str.charCodeAt(i);
       hash |= 0;
@@ -126,7 +136,9 @@ export class LocalTTSPreCacheManager {
   private normalizeForSpeech(text: string): string {
     return text
       .replace(/\[[^\]]*\]/g, " ")
-      .replace(/TPT/g, "Tingkat Pengangguran Terbuka")
+      .replace(/\bTPT\b/g, "Tingkat Pengangguran Terbuka")
+      .replace(/\bPAUD\b/gi, "pa ud")
+      .replace(/\bRA\b/g, "er a")
       .replace(/\s{2,}/g, " ")
       .trim();
   }
