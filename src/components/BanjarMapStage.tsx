@@ -1,4 +1,4 @@
-import { MapPin } from "lucide-react";
+import { BarChart3, MapPin } from "lucide-react";
 import {
   ASSETS,
   BANJAR_DISTRICTS,
@@ -22,218 +22,218 @@ export function BanjarMapStage({
   const activeDistrict = BANJAR_DISTRICTS.find((d) => d.id === activeTarget);
 
   return (
-    <div className="relative flex flex-1 min-h-0 w-full flex-col justify-center gap-2 sm:gap-2.5 lg:gap-3 px-0.5 sm:px-2">
-      {/* Section Header */}
-      <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1 shrink-0">
-        <div>
-          <div className="text-[11px] sm:text-xs font-bold text-[#ff6fa4]">
-            Posisi Geografis · Provinsi Jawa Barat
+    <div className="relative flex flex-1 min-h-0 w-full flex-col justify-end gap-2 sm:gap-2.5 px-0.5 sm:px-1 pb-0.5">
+      {/* Moderate headline + white capsule ribbon with clear view of upper-right landmark photos */}
+      <div className="flex flex-col items-start shrink-0 pt-2 sm:pt-4 lg:pt-8">
+        <h2
+          className={`font-display font-black italic uppercase tracking-tight leading-[1.08] pr-3 poster-title-shadow ${
+            isVertical ? "text-[1.55rem]" : "text-2xl sm:text-[2.0rem] lg:text-[2.25rem]"
+          }`}
+        >
+          <span className="text-gold-gradient">PETA KOTA BANJAR</span>{" "}
+          <span className="text-white block sm:inline">PROVINSI JAWA BARAT</span>
+        </h2>
+        <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
+          <div className="poster-ribbon inline-flex items-center gap-2 rounded-full py-1 pl-1.5 pr-4">
+            <span className="flex h-6 w-6 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-full bg-[#062b75]">
+              <BarChart3 className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#ffd24d]" />
+            </span>
+            <span className="text-xs sm:text-sm font-black tracking-tight text-[#062463] leading-none">
+              {activeDistrict
+                ? `Sorotan: ${activeDistrict.name}`
+                : "Kecamatan Banjar · Purwaharja · Pataruman · Langensari"}
+            </span>
           </div>
-          <h2
-            className={`font-display font-extrabold tracking-tight text-white leading-tight ${
-              isVertical ? "text-xl" : "text-xl sm:text-2xl lg:text-3xl"
-            }`}
-          >
-            Peta Kota Banjar
-          </h2>
-        </div>
-        <div className="text-[11px] sm:text-xs font-medium text-[#d4d0c5] hidden sm:block">
-          Ujung tenggara Jawa Barat · 4 Kecamatan
         </div>
       </div>
 
-      {/* Dual animated cartographic showcase */}
+      {/* Enlarged dual cartographic panels cleanly docked in lower ~66% */}
       <div
-        className={`relative grid flex-1 min-h-0 items-stretch gap-3 ${
-          isVertical ? "grid-cols-1" : "grid-cols-1 md:grid-cols-12 md:gap-3.5"
+        className={`relative grid items-stretch gap-3 ${
+          isVertical ? "grid-cols-1 flex-1 min-h-0" : "grid-cols-1 md:grid-cols-12 md:gap-4 md:h-[67%]"
         }`}
       >
-        {/* LEFT: Peta Provinsi Jawa Barat with radar beacon locked on exact Kota Banjar magenta centroid */}
+        {/* LEFT: Peta Provinsi Jawa Barat (5/12 cols) */}
         <div
           onClick={() => onJumpCue?.("jabar")}
-          className={`relative flex flex-col justify-between overflow-hidden rounded-xl border p-2.5 sm:p-3 cursor-pointer transition-all duration-500 ${
+          className={`relative flex flex-col justify-between overflow-hidden rounded-2xl p-3 sm:p-3.5 cursor-pointer transition-all duration-500 ${
             isVertical ? "" : "md:col-span-5"
           } ${
             isJabarFocus
-              ? "border-[#ff4c90]/90 bg-[#131018]/95 shadow-[0_0_34px_rgba(255,58,130,0.3)]"
-              : "border-[#f5f3ee]/14 bg-[#0e0e13]/88 opacity-90 hover:opacity-100"
+              ? "poster-card shadow-[0_0_28px_rgba(255,210,77,0.45)]"
+              : "bg-[#062463]/90 border-2 border-[#ffd24d]/55 hover:border-[#ffd24d]"
           }`}
         >
-          <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs font-bold shrink-0">
-            <span className="text-[#f5f3ee] truncate">1. Peta Provinsi Jawa Barat</span>
-            <span className="font-mono text-[#ff6fa4] tabular-nums shrink-0">Jawa Barat</span>
-          </div>
-
-          {/* Map image wrapper preserving exact aspect ratio (243:171) so pins never drift */}
-          <div className="relative my-auto mx-auto w-full max-w-[420px] aspect-[243/171]">
-            {/* Subtle cartographic coordinate lines */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 rounded-md opacity-20"
-              style={{
-                backgroundImage:
-                  "linear-gradient(to right, rgba(212,166,74,0.28) 1px, transparent 1px), linear-gradient(to bottom, rgba(212,166,74,0.28) 1px, transparent 1px)",
-                backgroundSize: "16.66% 20%",
-              }}
-            />
-
-            <img
-              src={ASSETS.mapJabar}
-              alt="Peta Provinsi Jawa Barat menyoroti Kota Banjar"
-              referrerPolicy="no-referrer"
-              className={`h-full w-full object-contain drop-shadow-[0_10px_24px_rgba(0,0,0,0.85)] transition-transform duration-700 ${
-                isJabarFocus ? "scale-[1.03]" : "scale-100"
-              }`}
-            />
-
-            {/* Exact pixel-locked pulsing radar beacon on Kota Banjar (83.45%, 73.03%) */}
-            <div
-              data-pointer-target="jabar"
-              data-pointer-align="center"
-              className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 ${
-                isJabarFocus ? "cue-blink" : ""
-              }`}
-              style={{
-                left: `${JABAR_BANJAR_COORDS.xPct}%`,
-                top: `${JABAR_BANJAR_COORDS.yPct}%`,
-              }}
-            >
-              <span className="absolute -inset-5 rounded-full border-2 border-[#ff3a82]/85 animate-ping" />
-              <span className="absolute -inset-3 rounded-full border border-[#f8e1a6]/90 cue-ring-blink" />
-              <span className="relative block h-3.5 w-3.5 rounded-full bg-[#ff3a82] ring-2 ring-white shadow-[0_0_18px_#ff3a82]" />
-            </div>
-
-            {/* Callout leader label inside Jabar map */}
-            <div
-              className={`pointer-events-none absolute -translate-x-full -translate-y-1/2 rounded-md border-2 border-[#ff4c90] bg-[#0b090e]/95 px-2 py-0.5 text-[10px] sm:text-xs font-extrabold text-white whitespace-nowrap shadow-lg ${
-                isJabarFocus ? "cue-blink shadow-[0_0_16px_rgba(255,58,130,0.55)]" : ""
-              }`}
-              style={{
-                left: `${JABAR_BANJAR_COORDS.xPct - 7}%`,
-                top: `${Math.max(18, JABAR_BANJAR_COORDS.yPct - 18)}%`,
-              }}
-            >
+          <div className="flex items-center justify-between gap-2 shrink-0 mb-1.5">
+            <span className="text-sm sm:text-base lg:text-lg font-black text-white">
+              Provinsi Jawa Barat
+            </span>
+            <span className="text-xs sm:text-sm font-bold text-[#ffe27a]">
               Kota Banjar
-            </div>
-
-            {/* SVG connector line from callout to beacon */}
-            <svg
-              className="pointer-events-none absolute inset-0 h-full w-full"
-              viewBox="0 0 100 100"
-              preserveAspectRatio="none"
-            >
-              <line
-                x1={JABAR_BANJAR_COORDS.xPct - 7}
-                y1={Math.max(22, JABAR_BANJAR_COORDS.yPct - 14)}
-                x2={JABAR_BANJAR_COORDS.xPct}
-                y2={JABAR_BANJAR_COORDS.yPct}
-                stroke="#ff6fa4"
-                strokeWidth="0.9"
-                strokeDasharray="2 1.5"
-              />
-            </svg>
+            </span>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10.5px] sm:text-xs font-semibold text-[#e4e0d5] border-t border-[#f5f3ee]/12 pt-1.5 shrink-0">
+          {/* Enlarged Jabar map preserving exact 243:171 ratio */}
+          <div className="relative flex-1 min-h-[180px] flex items-center justify-center rounded-xl bg-white/95 p-2 shadow-inner overflow-hidden">
+            <div className="relative w-full h-full flex items-center justify-center">
+              <div className="relative w-full max-h-full aspect-[243/171]">
+                <img
+                  src={ASSETS.mapJabar}
+                  alt="Peta Provinsi Jawa Barat menyoroti Kota Banjar"
+                  referrerPolicy="no-referrer"
+                  className={`h-full w-full object-contain videotron-photo transition-transform duration-700 ${
+                    isJabarFocus ? "scale-[1.03]" : "scale-100"
+                  }`}
+                />
+
+                {/* Pulsing radar beacon pixel-locked to Kota Banjar */}
+                <div
+                  data-pointer-target="jabar"
+                  data-pointer-align="center"
+                  className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 ${
+                    isJabarFocus ? "cue-blink" : ""
+                  }`}
+                  style={{
+                    left: `${JABAR_BANJAR_COORDS.xPct}%`,
+                    top: `${JABAR_BANJAR_COORDS.yPct}%`,
+                  }}
+                >
+                  <span className="absolute -inset-4 rounded-full border-2 border-[#ff3a82]/90 animate-ping" />
+                  <span className="absolute -inset-2.5 rounded-full border-2 border-[#ffd24d]" />
+                  <span className="relative block h-3.5 w-3.5 rounded-full bg-[#ff3a82] ring-2 ring-white shadow-[0_0_14px_#ff3a82]" />
+                </div>
+
+                {/* Clean callout pill placed safely to upper-left of pin */}
+                <div
+                  className="pointer-events-none absolute -translate-x-full -translate-y-1/2 rounded-md border-2 border-[#ffd24d] bg-[#041a4d] px-2 py-0.5 text-[11px] sm:text-xs font-black text-[#ffe27a] whitespace-nowrap shadow-lg"
+                  style={{
+                    left: `${JABAR_BANJAR_COORDS.xPct - 8}%`,
+                    top: `${Math.max(16, JABAR_BANJAR_COORDS.yPct - 18)}%`,
+                  }}
+                >
+                  Kota Banjar
+                </div>
+                <svg
+                  className="pointer-events-none absolute inset-0 h-full w-full"
+                  viewBox="0 0 100 100"
+                  preserveAspectRatio="none"
+                >
+                  <line
+                    x1={JABAR_BANJAR_COORDS.xPct - 8}
+                    y1={Math.max(20, JABAR_BANJAR_COORDS.yPct - 14)}
+                    x2={JABAR_BANJAR_COORDS.xPct}
+                    y2={JABAR_BANJAR_COORDS.yPct}
+                    stroke="#062b75"
+                    strokeWidth="1.8"
+                  />
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-center gap-4 text-xs sm:text-sm font-bold text-white pt-2 shrink-0">
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-[#ff3a82]" />
-              Kota Banjar (Jabar)
+              <span className="h-3 w-3 rounded-sm bg-[#ff3a82] ring-1 ring-white/70" />
+              Kota Banjar
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-[#eee0ba]" />
-              Wilayah Jawa Barat
+              <span className="h-3 w-3 rounded-sm bg-[#eee0ba] ring-1 ring-[#062b75]/30" />
+              Jawa Barat
             </span>
           </div>
         </div>
 
-        {/* Animated zoom connector arrow between the two maps (lg+ only so it never crowds borders) */}
+        {/* Clean ZOOM connector badge sitting on seam */}
         {!isVertical && (
           <div
             aria-hidden="true"
-            className="pointer-events-none hidden lg:flex absolute left-[41.666%] top-1/2 -translate-x-1/2 -translate-y-1/2 z-30 items-center"
+            className="pointer-events-none hidden md:flex absolute left-[41.666%] top-1/2 -translate-x-1/2 -translate-y-1/2 z-30 items-center"
           >
-            <div className="flex items-center gap-1 rounded-full border border-[#d4a64a]/80 bg-[#0b0b0f]/95 px-2 py-0.5 text-[11px] font-mono font-bold text-[#f2cf78] shadow-lg">
+            <div className="flex items-center gap-1 rounded-full border-2 border-[#ffe27a] bg-[#041a4d] px-2.5 py-1 text-[11px] font-black text-[#ffe27a] shadow-xl">
               <span>ZOOM</span>
-              <span className="animate-pulse">→</span>
+              <span>→</span>
             </div>
           </div>
         )}
 
-        {/* RIGHT: Peta Administratif Kota Banjar with animated district pins */}
+        {/* RIGHT: Enlarged Peta Kota Banjar (7/12 cols) */}
         <div
-          className={`relative flex flex-col justify-between overflow-hidden rounded-xl border p-2.5 sm:p-3 transition-all duration-500 ${
+          className={`relative flex flex-col justify-between overflow-hidden rounded-2xl p-3 sm:p-3.5 transition-all duration-500 ${
             isVertical ? "" : "md:col-span-7"
           } ${
             !isJabarFocus
-              ? "border-[#d4a64a]/80 bg-[#141310]/95 shadow-[0_0_32px_rgba(212,166,74,0.2)]"
-              : "border-[#f5f3ee]/14 bg-[#0f0f14]/90"
+              ? "poster-card shadow-[0_0_28px_rgba(255,210,77,0.45)]"
+              : "bg-[#062463]/90 border-2 border-[#ffd24d]/55"
           }`}
         >
-          <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs font-bold shrink-0">
-            <span className="text-[#f5f3ee] truncate">2. Peta Kota Banjar</span>
-            <span className="font-mono text-[#f0c869] shrink-0">
+          <div className="flex items-center justify-between gap-2 shrink-0 mb-1.5">
+            <span className="text-sm sm:text-base lg:text-lg font-black text-white">
+              Peta Kota Banjar
+            </span>
+            <span className="text-xs sm:text-sm font-black text-[#ffe27a]">
               {activeDistrict ? activeDistrict.name : "4 Kecamatan"}
             </span>
           </div>
 
-          {/* Crisp light cartographic plate so Kab. Ciamis, Kab. Cilacap & all villages stay 100% readable */}
-          <div className="relative my-auto mx-auto w-full max-w-[540px] aspect-[960/544] overflow-hidden rounded-lg border border-[#d4a64a]/35 bg-[#fafaf6] shadow-inner">
-            <img
-              src={ASSETS.mapBanjar}
-              alt="Peta Administratif Kota Banjar dengan 4 kecamatan"
-              referrerPolicy="no-referrer"
-              className={`h-full w-full object-contain transition-transform duration-700 ${
-                activeDistrict ? "scale-[1.03]" : "scale-100"
-              }`}
-            />
+          {/* Maximized map canvas preserving 960:544 ratio */}
+          <div className="relative flex-1 min-h-[200px] flex items-center justify-center rounded-xl border-2 border-[#ffd24d]/80 bg-white p-1.5 overflow-hidden shadow-lg">
+            <div className="relative w-full max-h-full aspect-[960/544]">
+              <img
+                src={ASSETS.mapBanjar}
+                alt="Peta Administratif Kota Banjar dengan 4 kecamatan"
+                referrerPolicy="no-referrer"
+                className={`h-full w-full object-contain videotron-photo transition-transform duration-700 ${
+                  activeDistrict ? "scale-[1.03]" : "scale-100"
+                }`}
+              />
 
-            {/* Animated beacon pins locked to each kecamatan */}
-            {BANJAR_DISTRICTS.map((d) => {
-              const isPinActive = activeTarget === d.id;
-              return (
-                <button
-                  key={d.id}
-                  type="button"
-                  data-pointer-target={d.id}
-                  data-pointer-align="center"
-                  onClick={() => onJumpCue?.(d.id)}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer group z-20"
-                  style={{ left: `${d.xPct}%`, top: `${d.yPct}%` }}
-                  aria-label={d.name}
-                >
-                  {isPinActive && (
-                    <>
-                      <span
-                        className="absolute -inset-5 rounded-full border-2 animate-ping"
-                        style={{ borderColor: d.color }}
-                      />
-                      <span
-                        className="absolute -inset-2.5 rounded-full border cue-ring-blink"
-                        style={{ borderColor: d.color }}
-                      />
-                    </>
-                  )}
-                  <span
-                    className={`flex items-center gap-1 rounded-full px-1.5 sm:px-2 py-0.5 text-[10px] sm:text-xs font-extrabold shadow-lg border-2 transition-all duration-300 whitespace-nowrap ${
-                      isPinActive
-                        ? "bg-[#09090d] text-white cue-blink"
-                        : "bg-[#09090d]/85 text-white/90 scale-95 opacity-85 group-hover:opacity-100 group-hover:scale-105"
-                    }`}
-                    style={{
-                      borderColor: isPinActive ? d.color : "rgba(255,255,255,0.45)",
-                      boxShadow: isPinActive ? `0 0 20px ${d.color}cc` : undefined,
-                    }}
+              {BANJAR_DISTRICTS.map((d) => {
+                const isPinActive = activeTarget === d.id;
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    data-pointer-target={d.id}
+                    data-pointer-align="center"
+                    onClick={() => onJumpCue?.(d.id)}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer group z-20"
+                    style={{ left: `${d.xPct}%`, top: `${d.yPct}%` }}
+                    aria-label={d.name}
                   >
-                    <MapPin className="h-2.5 w-2.5 shrink-0" style={{ color: d.color }} />
-                    {d.name.replace("Kec. ", "")}
-                  </span>
-                </button>
-              );
-            })}
+                    {isPinActive && (
+                      <span
+                        className="absolute -inset-4 rounded-full border-2 animate-ping"
+                        style={{ borderColor: d.color }}
+                      />
+                    )}
+                    <span
+                      className={`flex items-center gap-1 rounded-full px-2 sm:px-2.5 py-0.5 text-[11px] sm:text-xs lg:text-sm font-black shadow-lg border-2 whitespace-nowrap transition-transform duration-300 ${
+                        isPinActive
+                          ? "bg-[#041a4d] text-[#ffe27a] scale-110"
+                          : "bg-[#041a4d]/92 text-white group-hover:scale-105"
+                      }`}
+                      style={{
+                        borderColor: isPinActive ? "#ffe27a" : d.color,
+                      }}
+                    >
+                      <MapPin className="h-3 w-3 shrink-0" style={{ color: d.color }} />
+                      {d.name.replace("Kec. ", "")}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {/* Clean factual border context labels matching reference */}
+            <span className="pointer-events-none absolute left-2.5 bottom-2 z-10 rounded bg-[#041a4d]/85 px-1.5 py-0.5 text-[10px] sm:text-[11px] font-bold text-white/95">
+              Kab. Ciamis
+            </span>
+            <span className="pointer-events-none absolute right-2.5 bottom-2 z-10 rounded bg-[#041a4d]/85 px-1.5 py-0.5 text-[10px] sm:text-[11px] font-bold text-white/95">
+              Kab. Cilacap
+            </span>
           </div>
 
-          {/* 4-district synchronized caption strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
+          {/* 4-district clean horizontal button strip below map */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 shrink-0">
             {BANJAR_DISTRICTS.map((d) => {
               const active = activeTarget === d.id;
               return (
@@ -241,36 +241,21 @@ export function BanjarMapStage({
                   key={d.id}
                   type="button"
                   onClick={() => onJumpCue?.(d.id)}
-                  className={`rounded-md border px-2 py-1 text-left transition-all cursor-pointer ${
+                  className={`rounded-full border-2 px-2.5 py-1 text-center transition-all cursor-pointer ${
                     active
-                      ? "bg-[#1e1e29] text-white cue-blink"
-                      : "bg-[#0b0b0f]/75 border-[#f5f3ee]/10 text-[#a6a39a] hover:text-white"
+                      ? "bg-[#ffd24d] border-white text-[#041a4d] shadow-lg"
+                      : "bg-[#041a4d]/90 border-white/40 text-white hover:border-[#ffd24d]"
                   }`}
-                  style={{
-                    borderColor: active ? d.color : undefined,
-                    boxShadow: active ? `0 0 14px ${d.color}55` : undefined,
-                  }}
+                  style={!active ? { borderColor: `${d.color}cc` } : undefined}
                 >
-                  <div className="text-xs sm:text-sm font-bold truncate" style={{ color: active ? d.color : undefined }}>
-                    {d.name}
+                  <div className="text-xs sm:text-sm font-black truncate">
+                    {d.name.replace("Kec. ", "")}
                   </div>
                 </button>
               );
             })}
           </div>
         </div>
-      </div>
-
-      {/* Bottom geographic boundary context */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs font-medium text-[#e4e0d5] shrink-0">
-        <span>
-          {activeDistrict
-            ? activeDistrict.note
-            : "Kota Banjar berada di Provinsi Jawa Barat, berbatasan dengan Kab. Ciamis (Jawa Barat) dan Kab. Cilacap (Jawa Tengah)."}
-        </span>
-        <span className="font-mono text-[#f0c869] tabular-nums hidden sm:inline">
-          Sumber: Peta terlampir pengguna
-        </span>
       </div>
     </div>
   );

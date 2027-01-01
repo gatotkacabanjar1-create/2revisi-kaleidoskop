@@ -34,8 +34,9 @@ export interface ExportProgress {
   totalScenes?: number;
   downloadUrl?: string;
   filename?: string;
-  format?: "mp4" | "webm";
+  format?: "mp4";
   sizeMb?: string;
+  lockedSummary?: string;
 }
 
 interface ExportOptions {
@@ -103,6 +104,913 @@ function wrapText(
   return lines;
 }
 
+/** Draws text scaled down proportionally in font-size (no horizontal squishing or edge clipping). */
+function drawFittedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  fontStyleWeight: string,
+  fontFamily: string,
+  maxSize: number,
+  minSize = 11
+): void {
+  let sz = maxSize;
+  ctx.font = `${fontStyleWeight} ${sz}px ${fontFamily}`;
+  const safeMax = Math.max(24, maxWidth);
+  while (sz > minSize && ctx.measureText(text).width > safeMax) {
+    sz -= 1;
+    ctx.font = `${fontStyleWeight} ${sz}px ${fontFamily}`;
+  }
+  ctx.fillText(text, x, y, safeMax);
+}
+
+const PHOTO_BRIGHT_FILTER = "brightness(1.16) contrast(1.06) saturate(1.14)";
+
+function drawFeatheredRightPhoto(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  img: HTMLImageElement | undefined,
+  widthFrac: number,
+  opts: {
+    zoom?: number;
+    cropRightPct?: number;
+    contain?: boolean;
+    focusY?: number;
+    blurBackdrop?: boolean;
+  } = {}
+) {
+  if (!img || !img.complete || img.naturalWidth === 0) return;
+  const rx = Math.round(W * (1 - widthFrac));
+  const rw = W - rx;
+
+  // Render onto an offscreen canvas so alpha feathering masks smoothly over the royal blue background
+  const off = document.createElement("canvas");
+  off.width = rw;
+  off.height = H;
+  const octx = off.getContext("2d");
+  if (!octx) return;
+
+  const keepRatio = opts.cropRightPct ? (100 - opts.cropRightPct) / 100 : 1;
+  const sw = img.naturalWidth * keepRatio;
+  const sh = img.naturalHeight;
+  const srcRatio = sw / sh;
+  const boxRatio = rw / H;
+
+  if (opts.blurBackdrop) {
+    octx.save();
+    octx.globalAlpha = 0.52;
+    octx.filter = "blur(22px) brightness(1.16)";
+    const bgScale = Math.max(rw / img.naturalWidth, H / img.naturalHeight) * 1.12;
+    octx.drawImage(
+      img,
+      (rw - img.naturalWidth * bgScale) / 2,
+      (H - img.naturalHeight * bgScale) / 2,
+      img.naturalWidth * bgScale,
+      img.naturalHeight * bgScale
+    );
+    octx.restore();
+  }
+
+  let dw = rw;
+  let dh = H;
+  const zoom = opts.zoom ?? 1;
+  if (opts.contain) {
+    if (srcRatio > boxRatio) {
+      dw = rw;
+      dh = dw / srcRatio;
+    } else {
+      dh = H;
+      dw = dh * srcRatio;
+    }
+  } else {
+    if (srcRatio > boxRatio) {
+      dh = H * zoom;
+      dw = dh * srcRatio;
+    } else {
+      dw = rw * zoom;
+      dh = dw / srcRatio;
+    }
+  }
+  const dx = opts.contain ? rw - dw : (rw - dw) / 2;
+  const focusY = opts.focusY ?? 0.25;
+  const dy = (H - dh) * focusY;
+
+  octx.save();
+  octx.filter = PHOTO_BRIGHT_FILTER;
+  octx.drawImage(img, 0, 0, sw, sh, dx, dy, dw, dh);
+  octx.filter = "none";
+  octx.restore();
+
+  // Soft royal-blue edge shading
+  const shadeL = octx.createLinearGradient(0, 0, rw * 0.44, 0);
+  shadeL.addColorStop(0, "rgba(4, 33, 100, 0.78)");
+  shadeL.addColorStop(0.55, "rgba(7, 52, 148, 0.16)");
+  shadeL.addColorStop(1, "rgba(7, 52, 148, 0)");
+  octx.fillStyle = shadeL;
+  octx.fillRect(0, 0, rw, H);
+
+  // Horizontal alpha feather mask on the left 28%
+  octx.globalCompositeOperation = "destination-in";
+  const mask = octx.createLinearGradient(0, 0, rw * 0.32, 0);
+  mask.addColorStop(0, "rgba(0,0,0,0)");
+  mask.addColorStop(0.45, "rgba(0,0,0,0.42)");
+  mask.addColorStop(1, "rgba(0,0,0,1)");
+  octx.fillStyle = mask;
+  octx.fillRect(0, 0, rw, H);
+
+  ctx.drawImage(off, rx, 0);
+}
+
+function drawTwoLandmarkBackdrop(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  imgA: HTMLImageElement | undefined,
+  imgB: HTMLImageElement | undefined,
+  layout: "top-pair" | "right-stack",
+  opts: { heightFrac?: number; widthFrac?: number; focusYA?: number; focusYB?: number } = {}
+) {
+  const wf = opts.widthFrac ?? (layout === "top-pair" ? 0.68 : 0.6);
+  const hf = opts.heightFrac ?? (layout === "top-pair" ? 0.6 : 1.0);
+  const bw = Math.round(W * wf);
+  const bh = Math.round(H * hf);
+  const bx = W - bw;
+
+  const off = document.createElement("canvas");
+  off.width = bw;
+  off.height = bh;
+  const octx = off.getContext("2d");
+  if (!octx) return;
+
+  const renderFeatheredSlot = (
+    img: HTMLImageElement | undefined,
+    swBox: number,
+    shBox: number,
+    focusY: number,
+    maskSide: "right-fade" | "left-fade" | "bottom-fade" | "top-fade"
+  ): HTMLCanvasElement | null => {
+    if (!img || !img.complete || img.naturalWidth === 0) return null;
+    const sc = document.createElement("canvas");
+    sc.width = swBox;
+    sc.height = shBox;
+    const sctx = sc.getContext("2d");
+    if (!sctx) return null;
+
+    const srcR = img.naturalWidth / img.naturalHeight;
+    const dstR = swBox / shBox;
+    let dw = swBox;
+    let dh = shBox;
+    if (srcR > dstR) {
+      dh = shBox;
+      dw = dh * srcR;
+    } else {
+      dw = swBox;
+      dh = dw / srcR;
+    }
+    const dx = (swBox - dw) / 2;
+    const dy = (shBox - dh) * focusY;
+    sctx.filter = PHOTO_BRIGHT_FILTER;
+    sctx.drawImage(img, dx, dy, dw, dh);
+    sctx.filter = "none";
+
+    // Seamless inner alpha cross-fade mask so the two photos melt softly with ZERO hard seam!
+    sctx.globalCompositeOperation = "destination-in";
+    if (maskSide === "right-fade") {
+      const m = sctx.createLinearGradient(swBox * 0.56, 0, swBox, 0);
+      m.addColorStop(0, "rgba(0,0,0,1)");
+      m.addColorStop(1, "rgba(0,0,0,0)");
+      sctx.fillStyle = m;
+      sctx.fillRect(0, 0, swBox, shBox);
+    } else if (maskSide === "left-fade") {
+      const m = sctx.createLinearGradient(0, 0, swBox * 0.44, 0);
+      m.addColorStop(0, "rgba(0,0,0,0)");
+      m.addColorStop(1, "rgba(0,0,0,1)");
+      sctx.fillStyle = m;
+      sctx.fillRect(0, 0, swBox, shBox);
+    } else if (maskSide === "bottom-fade") {
+      const m = sctx.createLinearGradient(0, shBox * 0.52, 0, shBox);
+      m.addColorStop(0, "rgba(0,0,0,1)");
+      m.addColorStop(1, "rgba(0,0,0,0)");
+      sctx.fillStyle = m;
+      sctx.fillRect(0, 0, swBox, shBox);
+    } else {
+      const m = sctx.createLinearGradient(0, 0, 0, shBox * 0.46);
+      m.addColorStop(0, "rgba(0,0,0,0)");
+      m.addColorStop(1, "rgba(0,0,0,1)");
+      sctx.fillStyle = m;
+      sctx.fillRect(0, 0, swBox, shBox);
+    }
+    return sc;
+  };
+
+  if (layout === "top-pair") {
+    const slotW = Math.round(bw * 0.64);
+    const cA = renderFeatheredSlot(imgA, slotW, bh, opts.focusYA ?? 0.35, "right-fade");
+    const cB = renderFeatheredSlot(imgB, slotW, bh, opts.focusYB ?? 0.45, "left-fade");
+    if (cA) octx.drawImage(cA, 0, 0);
+    if (cB) octx.drawImage(cB, bw - slotW, 0);
+
+    // Subtle atmospheric royal-blue mist over the center transition seam
+    const seamGlow = octx.createRadialGradient(bw * 0.5, bh * 0.45, 16, bw * 0.5, bh * 0.45, bw * 0.24);
+    seamGlow.addColorStop(0, "rgba(12, 74, 184, 0.22)");
+    seamGlow.addColorStop(1, "rgba(12, 74, 184, 0)");
+    octx.fillStyle = seamGlow;
+    octx.fillRect(0, 0, bw, bh);
+
+    // Soft bottom fade into Royal Blue
+    const fadeB = octx.createLinearGradient(0, bh * 0.42, 0, bh);
+    fadeB.addColorStop(0, "rgba(4,33,100,0)");
+    fadeB.addColorStop(1, "rgba(4,33,100,0.96)");
+    octx.fillStyle = fadeB;
+    octx.fillRect(0, 0, bw, bh);
+  } else {
+    const slotH = Math.round(bh * 0.62);
+    const cA = renderFeatheredSlot(imgA, bw, slotH, opts.focusYA ?? 0.34, "bottom-fade");
+    const cB = renderFeatheredSlot(imgB, bw, slotH, opts.focusYB ?? 0.5, "top-fade");
+    if (cA) octx.drawImage(cA, 0, 0);
+    if (cB) octx.drawImage(cB, 0, bh - slotH);
+
+    // Subtle atmospheric royal-blue mist across horizontal seam
+    const seamGlow = octx.createLinearGradient(0, bh * 0.36, 0, bh * 0.64);
+    seamGlow.addColorStop(0, "rgba(10, 62, 162, 0)");
+    seamGlow.addColorStop(0.5, "rgba(10, 62, 162, 0.26)");
+    seamGlow.addColorStop(1, "rgba(10, 62, 162, 0)");
+    octx.fillStyle = seamGlow;
+    octx.fillRect(0, 0, bw, bh);
+  }
+
+  // Soft royal-blue edge shading on left
+  const shadeL = octx.createLinearGradient(0, 0, bw * 0.46, 0);
+  shadeL.addColorStop(0, "rgba(4, 33, 100, 0.85)");
+  shadeL.addColorStop(0.55, "rgba(7, 52, 148, 0.18)");
+  shadeL.addColorStop(1, "rgba(7, 52, 148, 0)");
+  octx.fillStyle = shadeL;
+  octx.fillRect(0, 0, bw, bh);
+
+  // Horizontal alpha feather mask on left 30%
+  octx.globalCompositeOperation = "destination-in";
+  const maskL = octx.createLinearGradient(0, 0, bw * 0.3, 0);
+  maskL.addColorStop(0, "rgba(0,0,0,0)");
+  maskL.addColorStop(0.45, "rgba(0,0,0,0.45)");
+  maskL.addColorStop(1, "rgba(0,0,0,1)");
+  octx.fillStyle = maskL;
+  octx.fillRect(0, 0, bw, bh);
+
+  if (layout === "top-pair") {
+    const maskB = octx.createLinearGradient(0, bh * 0.56, 0, bh);
+    maskB.addColorStop(0, "rgba(0,0,0,1)");
+    maskB.addColorStop(1, "rgba(0,0,0,0)");
+    octx.fillStyle = maskB;
+    octx.fillRect(0, bh * 0.56, bw, bh * 0.44);
+  }
+
+  ctx.drawImage(off, bx, 0);
+}
+
+/** Unified seamless feathered right-side backdrop for ALL 6 Program Berdaya pillars (Berdaya Pangan pattern, zero hard box, both Wali & Wakil clear). */
+function drawPillarSeamlessBackdrop(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  img: HTMLImageElement | undefined,
+  opts: {
+    contain?: boolean;
+    cropRightPct?: number;
+    focusX?: number;
+    focusY?: number;
+    leftFeatherFrac?: number;
+  } = {}
+) {
+  if (!img || !img.complete || img.naturalWidth === 0) return;
+  const wf = 0.58;
+  const rw = Math.round(W * wf);
+  const rx = W - rw;
+
+  const off = document.createElement("canvas");
+  off.width = rw;
+  off.height = H;
+  const octx = off.getContext("2d");
+  if (!octx) return;
+
+  // Ambient blurred matching fill extending seamlessly edge-to-edge vertically
+  octx.save();
+  octx.globalAlpha = 0.55;
+  octx.filter = "blur(24px) brightness(1.16)";
+  const bgScale = Math.max(rw / img.naturalWidth, H / img.naturalHeight) * 1.12;
+  octx.drawImage(
+    img,
+    (rw - img.naturalWidth * bgScale) / 2,
+    (H - img.naturalHeight * bgScale) / 2,
+    img.naturalWidth * bgScale,
+    img.naturalHeight * bgScale
+  );
+  octx.restore();
+
+  const keepRatio = opts.cropRightPct ? (100 - opts.cropRightPct) / 100 : 1;
+  const sw = img.naturalWidth * keepRatio;
+  const sh = img.naturalHeight;
+  const srcRatio = sw / sh;
+
+  if (opts.contain) {
+    // Full uncropped photo width placed strictly right of left KPI cards, feathered smoothly top/bottom/left
+    const fgW = Math.round(rw * 0.86);
+    const fgH = Math.round(fgW / srcRatio);
+    const fgX = rw - fgW;
+    const fgY = Math.round((H - fgH) * 0.5);
+
+    const fg = document.createElement("canvas");
+    fg.width = fgW;
+    fg.height = fgH;
+    const fctx = fg.getContext("2d");
+    if (fctx) {
+      fctx.filter = PHOTO_BRIGHT_FILTER;
+      fctx.drawImage(img, 0, 0, sw, sh, 0, 0, fgW, fgH);
+      fctx.filter = "none";
+
+      fctx.globalCompositeOperation = "destination-in";
+      const lf = opts.leftFeatherFrac ?? 0.09;
+      const mL = fctx.createLinearGradient(0, 0, fgW * lf, 0);
+      mL.addColorStop(0, "rgba(0,0,0,0)");
+      mL.addColorStop(1, "rgba(0,0,0,1)");
+      fctx.fillStyle = mL;
+      fctx.fillRect(0, 0, fgW, fgH);
+
+      const mT = fctx.createLinearGradient(0, 0, 0, fgH * 0.14);
+      mT.addColorStop(0, "rgba(0,0,0,0)");
+      mT.addColorStop(1, "rgba(0,0,0,1)");
+      fctx.fillStyle = mT;
+      fctx.fillRect(0, 0, fgW, fgH * 0.14);
+
+      const mB = fctx.createLinearGradient(0, fgH * 0.84, 0, fgH);
+      mB.addColorStop(0, "rgba(0,0,0,1)");
+      mB.addColorStop(1, "rgba(0,0,0,0)");
+      fctx.fillStyle = mB;
+      fctx.fillRect(0, fgH * 0.84, fgW, fgH * 0.16);
+
+      octx.drawImage(fg, fgX, fgY);
+    }
+  } else {
+    // Full-height cover focused on both leaders (Lokal, Pacu, Tahan)
+    const boxRatio = rw / H;
+    let dw = rw;
+    let dh = H;
+    if (srcRatio > boxRatio) {
+      dh = H;
+      dw = dh * srcRatio;
+    } else {
+      dw = rw;
+      dh = dw / srcRatio;
+    }
+    const fx = opts.focusX ?? 0.5;
+    const fy = opts.focusY ?? 0.38;
+    const dx = Math.min(0, Math.max(rw - dw, rw * 0.5 - dw * fx));
+    const dy = (H - dh) * fy;
+
+    octx.save();
+    octx.filter = PHOTO_BRIGHT_FILTER;
+    octx.drawImage(img, 0, 0, sw, sh, dx, dy, dw, dh);
+    octx.filter = "none";
+    octx.restore();
+  }
+
+  // Soft royal-blue edge shading on left (kept ultra-short on contain pillars so Pak Wakil stays crisp!)
+  const shadeL = octx.createLinearGradient(0, 0, rw * (opts.contain ? 0.32 : 0.48), 0);
+  shadeL.addColorStop(0, "rgba(4, 33, 100, 0.88)");
+  shadeL.addColorStop(0.5, opts.contain ? "rgba(4, 33, 100, 0.16)" : "rgba(7, 52, 148, 0.18)");
+  shadeL.addColorStop(1, "rgba(7, 52, 148, 0)");
+  octx.fillStyle = shadeL;
+  octx.fillRect(0, 0, rw, H);
+
+  // Soft top/bottom royal-blue atmospheric veil
+  const shadeV = octx.createLinearGradient(0, 0, 0, H);
+  shadeV.addColorStop(0, "rgba(4, 33, 100, 0.28)");
+  shadeV.addColorStop(0.18, "rgba(4, 33, 100, 0)");
+  shadeV.addColorStop(0.78, "rgba(3, 25, 78, 0)");
+  shadeV.addColorStop(1, "rgba(3, 25, 78, 0.55)");
+  octx.fillStyle = shadeV;
+  octx.fillRect(0, 0, rw, H);
+
+  // Outer left alpha feather mask melting into Royal Blue backdrop
+  octx.globalCompositeOperation = "destination-in";
+  const outerL = octx.createLinearGradient(0, 0, rw * (opts.contain ? 0.18 : 0.3), 0);
+  outerL.addColorStop(0, "rgba(0,0,0,0)");
+  outerL.addColorStop(0.45, "rgba(0,0,0,0.5)");
+  outerL.addColorStop(1, "rgba(0,0,0,1)");
+  octx.fillStyle = outerL;
+  octx.fillRect(0, 0, rw, H);
+
+  ctx.drawImage(off, rx, 0);
+}
+
+function drawVideotronBg(ctx: CanvasRenderingContext2D, W: number, H: number, accentHex: string) {
+  // Deep Royal Blue / Sapphire gradient matching attached Kota Banjar videotron poster
+  const bg = ctx.createLinearGradient(0, 0, W, H * 0.85);
+  bg.addColorStop(0, "#021036");
+  bg.addColorStop(0.44, "#062b78");
+  bg.addColorStop(0.8, "#0b4db8");
+  bg.addColorStop(1, "#041d54");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  // Sunburst blue-gold ambient glows matching poster
+  const blueGlow = ctx.createRadialGradient(W * 0.72, H * 0.38, 24, W * 0.72, H * 0.38, W * 0.54);
+  blueGlow.addColorStop(0, "rgba(64, 162, 255, 0.32)");
+  blueGlow.addColorStop(0.55, `${accentHex}18`);
+  blueGlow.addColorStop(1, "transparent");
+  ctx.fillStyle = blueGlow;
+  ctx.fillRect(0, 0, W, H);
+
+  const goldGlow = ctx.createRadialGradient(W * 0.16, H * 0.86, 20, W * 0.16, H * 0.86, W * 0.5);
+  goldGlow.addColorStop(0, "rgba(255, 210, 77, 0.22)");
+  goldGlow.addColorStop(1, "transparent");
+  ctx.fillStyle = goldGlow;
+  ctx.fillRect(0, 0, W, H);
+
+  const sx = W / 1280;
+  const sy = H / 720;
+
+  ctx.save();
+  // Sweeping luminous white & gold top-right ribbon arch
+  const topWhite = ctx.createLinearGradient(845 * sx, 0, W, 145 * sy);
+  topWhite.addColorStop(0, "rgba(255,255,255,0.28)");
+  topWhite.addColorStop(1, "rgba(216,232,255,0.06)");
+  ctx.fillStyle = topWhite;
+  ctx.beginPath();
+  ctx.moveTo(845 * sx, -10 * sy);
+  ctx.bezierCurveTo(965 * sx, 86 * sy, 1110 * sx, 128 * sy, W + 20, 145 * sy);
+  ctx.lineTo(W + 20, -10 * sy);
+  ctx.closePath();
+  ctx.fill();
+
+  const goldRibbon = ctx.createLinearGradient(860 * sx, 0, W, 140 * sy);
+  goldRibbon.addColorStop(0, "#fff6c2");
+  goldRibbon.addColorStop(0.48, "#ffd24d");
+  goldRibbon.addColorStop(1, "#d99416");
+  ctx.strokeStyle = goldRibbon;
+  ctx.lineWidth = Math.max(8, 15 * Math.min(sx, sy));
+  ctx.lineCap = "round";
+  ctx.globalAlpha = 0.94;
+  ctx.beginPath();
+  ctx.moveTo(860 * sx, -10 * sy);
+  ctx.bezierCurveTo(985 * sx, 82 * sy, 1125 * sx, 118 * sy, W + 20, 132 * sy);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = Math.max(4, 7 * Math.min(sx, sy));
+  ctx.globalAlpha = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(902 * sx, -10 * sy);
+  ctx.bezierCurveTo(1020 * sx, 66 * sy, 1145 * sx, 98 * sy, W + 20, 108 * sy);
+  ctx.stroke();
+
+  // Top-right delicate white 3-leaf botanical outline emblem from poster
+  ctx.save();
+  const leafScale = Math.max(0.68, Math.min(sx, sy) * 0.88);
+  ctx.translate(W - 126 * leafScale, 20 * leafScale);
+  ctx.scale(leafScale, leafScale);
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 3.4;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.globalAlpha = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(46, 78);
+  ctx.bezierCurveTo(20, 62, 12, 36, 16, 14);
+  ctx.bezierCurveTo(36, 18, 54, 34, 46, 78);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(46, 78);
+  ctx.bezierCurveTo(46, 46, 60, 18, 82, 4);
+  ctx.bezierCurveTo(88, 28, 76, 58, 46, 78);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(46, 78);
+  ctx.bezierCurveTo(66, 64, 90, 52, 108, 42);
+  ctx.bezierCurveTo(102, 62, 78, 78, 46, 78);
+  ctx.stroke();
+  ctx.restore();
+
+  // Bottom-left sweeping gold & white arc
+  ctx.strokeStyle = goldRibbon;
+  ctx.lineWidth = Math.max(7, 11 * Math.min(sx, sy));
+  ctx.globalAlpha = 0.88;
+  ctx.beginPath();
+  ctx.moveTo(-20, 562 * sy);
+  ctx.bezierCurveTo(135 * sx, 648 * sy, 310 * sx, 694 * sy, 520 * sx, H + 15);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = Math.max(3, 5 * Math.min(sx, sy));
+  ctx.globalAlpha = 0.72;
+  ctx.beginPath();
+  ctx.moveTo(-20, 582 * sy);
+  ctx.bezierCurveTo(145 * sx, 668 * sy, 320 * sx, 710 * sy, 545 * sx, H + 25);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawGoldSwooshes(ctx: CanvasRenderingContext2D, x: number, y: number, scale = 1) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  ctx.shadowColor = "rgba(255, 210, 77, 0.75)";
+  ctx.shadowBlur = 10;
+  ctx.lineCap = "round";
+
+  ctx.strokeStyle = "#ffe27a";
+  ctx.lineWidth = 4.6;
+  ctx.beginPath();
+  ctx.moveTo(36, 12);
+  ctx.bezierCurveTo(24, 8, 15, 4, 8, 4);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#ffd24d";
+  ctx.lineWidth = 5.2;
+  ctx.beginPath();
+  ctx.moveTo(38, 24);
+  ctx.bezierCurveTo(24, 22, 12, 20, 3, 23);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#f5b800";
+  ctx.lineWidth = 4.6;
+  ctx.beginPath();
+  ctx.moveTo(34, 36);
+  ctx.bezierCurveTo(22, 36, 14, 38, 7, 42);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawArrowWatermark(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+  ctx.save();
+  const s = Math.min(w, h) * 0.42;
+  const cx = x + w - s * 0.56;
+  const cy = y + s * 0.7;
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.085)";
+  ctx.lineWidth = Math.max(5, s * 0.14);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.42, cy + s * 0.42);
+  ctx.lineTo(cx + s * 0.36, cy - s * 0.36);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.14, cy - s * 0.36);
+  ctx.lineTo(cx + s * 0.36, cy - s * 0.36);
+  ctx.lineTo(cx + s * 0.36, cy + s * 0.14);
+  ctx.stroke();
+  ctx.restore();
+}
+
+type MedallionKind =
+  | "trend"
+  | "wallet"
+  | "users"
+  | "up"
+  | "down"
+  | "flat"
+  | "check"
+  | "spark"
+  | "pangan"
+  | "lokal"
+  | "pacu"
+  | "didik"
+  | "tahan"
+  | "bantu";
+
+function drawPosterMedallion(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  kind: MedallionKind
+) {
+  ctx.save();
+  ctx.shadowColor = "rgba(255, 210, 77, 0.75)";
+  ctx.shadowBlur = 16;
+  const bg = ctx.createRadialGradient(cx - r * 0.25, cy - r * 0.25, r * 0.1, cx, cy, r);
+  bg.addColorStop(0, "#ffffff");
+  bg.addColorStop(0.75, "#f2f6ff");
+  bg.addColorStop(1, "#dce8ff");
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  ctx.strokeStyle = "#ffd24d";
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#062b75";
+  ctx.fillStyle = "#062b75";
+  ctx.lineWidth = Math.max(2.6, r * 0.11);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  const u = r * 0.52;
+
+  if (kind === "trend") {
+    ctx.beginPath();
+    ctx.moveTo(cx - u, cy + u * 0.45);
+    ctx.lineTo(cx - u * 0.25, cy - u * 0.2);
+    ctx.lineTo(cx + u * 0.2, cy + u * 0.18);
+    ctx.lineTo(cx + u, cy - u * 0.55);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx + u * 0.45, cy - u * 0.55);
+    ctx.lineTo(cx + u, cy - u * 0.55);
+    ctx.lineTo(cx + u, cy);
+    ctx.stroke();
+  } else if (kind === "wallet") {
+    roundRectPath(ctx, cx - u, cy - u * 0.65, u * 2, u * 1.35, 3);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - u, cy - u * 0.2);
+    ctx.lineTo(cx + u, cy - u * 0.2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + u * 0.48, cy + u * 0.24, Math.max(2.2, r * 0.09), 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === "users") {
+    ctx.beginPath();
+    ctx.arc(cx - u * 0.3, cy - u * 0.34, u * 0.34, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + u * 0.52, cy - u * 0.22, u * 0.24, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx - u * 0.3, cy + u * 0.72, u * 0.62, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + u * 0.48, cy + u * 0.64, u * 0.42, Math.PI * 1.18, Math.PI * 1.88);
+    ctx.stroke();
+  } else if (kind === "up") {
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 0.62, cy + u * 0.62);
+    ctx.lineTo(cx + u * 0.62, cy - u * 0.62);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 0.05, cy - u * 0.62);
+    ctx.lineTo(cx + u * 0.62, cy - u * 0.62);
+    ctx.lineTo(cx + u * 0.62, cy + u * 0.05);
+    ctx.stroke();
+  } else if (kind === "down") {
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 0.62, cy - u * 0.62);
+    ctx.lineTo(cx + u * 0.62, cy + u * 0.62);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx + u * 0.62, cy - u * 0.05);
+    ctx.lineTo(cx + u * 0.62, cy + u * 0.62);
+    ctx.lineTo(cx - u * 0.05, cy + u * 0.62);
+    ctx.stroke();
+  } else if (kind === "flat") {
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 0.7, cy);
+    ctx.lineTo(cx + u * 0.7, cy);
+    ctx.stroke();
+  } else if (kind === "check") {
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 0.92, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 0.42, cy + u * 0.02);
+    ctx.lineTo(cx - u * 0.1, cy + u * 0.34);
+    ctx.lineTo(cx + u * 0.46, cy - u * 0.3);
+    ctx.stroke();
+  } else if (kind === "spark") {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - u * 0.92);
+    ctx.lineTo(cx + u * 0.28, cy - u * 0.28);
+    ctx.lineTo(cx + u * 0.92, cy);
+    ctx.lineTo(cx + u * 0.28, cy + u * 0.28);
+    ctx.lineTo(cx, cy + u * 0.92);
+    ctx.lineTo(cx - u * 0.28, cy + u * 0.28);
+    ctx.lineTo(cx - u * 0.92, cy);
+    ctx.lineTo(cx - u * 0.28, cy - u * 0.28);
+    ctx.closePath();
+    ctx.stroke();
+  } else if (kind === "pangan") {
+    // Leaf / sprout emblem
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + u * 0.78);
+    ctx.lineTo(cx, cy - u * 0.45);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - u * 0.1);
+    ctx.bezierCurveTo(cx - u * 0.85, cy - u * 0.15, cx - u * 0.8, cy - u * 0.85, cx, cy - u * 0.75);
+    ctx.bezierCurveTo(cx + u * 0.8, cy - u * 0.85, cx + u * 0.85, cy - u * 0.15, cx, cy - u * 0.1);
+    ctx.stroke();
+  } else if (kind === "lokal") {
+    ctx.beginPath();
+    ctx.arc(cx - u * 0.3, cy - u * 0.34, u * 0.32, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + u * 0.5, cy - u * 0.24, u * 0.22, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx - u * 0.3, cy + u * 0.72, u * 0.58, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + u * 0.48, cy + u * 0.64, u * 0.38, Math.PI * 1.18, Math.PI * 1.88);
+    ctx.stroke();
+  } else if (kind === "pacu") {
+    // Speed gauge arc + needle
+    ctx.beginPath();
+    ctx.arc(cx, cy + u * 0.18, u * 0.82, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + u * 0.24);
+    ctx.lineTo(cx + u * 0.45, cy - u * 0.36);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy + u * 0.24, u * 0.14, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === "didik") {
+    // Graduation cap diamond
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - u * 0.55);
+    ctx.lineTo(cx + u * 0.92, cy - u * 0.1);
+    ctx.lineTo(cx, cy + u * 0.35);
+    ctx.lineTo(cx - u * 0.92, cy - u * 0.1);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 0.5, cy + u * 0.14);
+    ctx.lineTo(cx - u * 0.5, cy + u * 0.58);
+    ctx.lineTo(cx + u * 0.5, cy + u * 0.58);
+    ctx.lineTo(cx + u * 0.5, cy + u * 0.14);
+    ctx.stroke();
+  } else if (kind === "tahan") {
+    // Shield emblem
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - u * 0.82);
+    ctx.lineTo(cx + u * 0.72, cy - u * 0.46);
+    ctx.lineTo(cx + u * 0.62, cy + u * 0.26);
+    ctx.quadraticCurveTo(cx, cy + u * 0.92, cx, cy + u * 0.92);
+    ctx.quadraticCurveTo(cx, cy + u * 0.92, cx - u * 0.62, cy + u * 0.26);
+    ctx.lineTo(cx - u * 0.72, cy - u * 0.46);
+    ctx.closePath();
+    ctx.stroke();
+  } else if (kind === "bantu") {
+    // Heart emblem
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + u * 0.74);
+    ctx.bezierCurveTo(cx - u * 0.95, cy + u * 0.18, cx - u * 0.9, cy - u * 0.72, cx, cy - u * 0.2);
+    ctx.bezierCurveTo(cx + u * 0.9, cy - u * 0.72, cx + u * 0.95, cy + u * 0.18, cx, cy + u * 0.74);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawCurvedPhotoPanelPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  isVertical: boolean
+) {
+  if (isVertical) {
+    roundRectPath(ctx, x, y, w, h, 18);
+    return;
+  }
+  const rTL = Math.min(72, w * 0.22);
+  const rBL = Math.min(46, w * 0.16);
+  const rR = 18;
+  ctx.beginPath();
+  ctx.moveTo(x + rTL, y);
+  ctx.lineTo(x + w - rR, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rR);
+  ctx.lineTo(x + w, y + h - rR);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rR, y + h);
+  ctx.lineTo(x + rBL, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rBL);
+  ctx.lineTo(x, y + rTL);
+  ctx.quadraticCurveTo(x, y, x + rTL, y);
+  ctx.closePath();
+}
+
+function drawPosterRibbon(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  h: number,
+  text: string,
+  maxWidth: number,
+  centered = false
+): number {
+  const fontSize = Math.max(15, Math.round(h * 0.44));
+  ctx.save();
+  ctx.font = `900 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
+  const textW = ctx.measureText(text).width;
+  const iconR = h * 0.38;
+  const w = Math.min(maxWidth, Math.ceil(textW + h * 1.15 + 22));
+  const rx = centered ? x - w / 2 : x;
+
+  ctx.shadowColor = "rgba(255, 210, 77, 0.45)";
+  ctx.shadowBlur = 16;
+  const bg = ctx.createLinearGradient(rx, y, rx, y + h);
+  bg.addColorStop(0, "#ffffff");
+  bg.addColorStop(1, "#eaf2ff");
+  ctx.fillStyle = bg;
+  roundRectPath(ctx, rx, y, w, h, h / 2);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  ctx.strokeStyle = "#f5c23b";
+  ctx.lineWidth = 2.6;
+  roundRectPath(ctx, rx, y, w, h, h / 2);
+  ctx.stroke();
+
+  // Royal Blue circular bar-chart badge inside left of ribbon
+  const icx = rx + h * 0.5;
+  const icy = y + h * 0.5;
+  ctx.fillStyle = "#062b75";
+  ctx.beginPath();
+  ctx.arc(icx, icy, iconR, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#ffd24d";
+  const bw = Math.max(2.6, iconR * 0.24);
+  ctx.fillRect(icx - bw * 1.8, icy + iconR * 0.05, bw, iconR * 0.42);
+  ctx.fillRect(icx - bw * 0.5, icy - iconR * 0.22, bw, iconR * 0.69);
+  ctx.fillRect(icx + bw * 0.8, icy - iconR * 0.46, bw, iconR * 0.93);
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.font = `900 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
+  ctx.fillStyle = "#062463";
+  ctx.fillText(text, rx + h + 4, y + h / 2 + 0.5, w - h - 18);
+  ctx.restore();
+  return w;
+}
+
+function drawVideotronCard(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  active: boolean,
+  activeBorder = "#ffe27a",
+  watermark = false
+) {
+  ctx.save();
+  if (active) {
+    ctx.shadowColor = activeBorder;
+    ctx.shadowBlur = 24;
+  } else {
+    ctx.shadowColor = "rgba(0, 12, 46, 0.65)";
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 9;
+  }
+  const fill = ctx.createLinearGradient(x, y, x, y + h);
+  if (active) {
+    fill.addColorStop(0, "rgba(21, 96, 224, 0.97)");
+    fill.addColorStop(0.55, "rgba(9, 54, 142, 0.98)");
+    fill.addColorStop(1, "rgba(5, 31, 90, 0.99)");
+  } else {
+    fill.addColorStop(0, "rgba(13, 79, 196, 0.94)");
+    fill.addColorStop(0.54, "rgba(7, 49, 130, 0.95)");
+    fill.addColorStop(1, "rgba(4, 29, 84, 0.97)");
+  }
+  ctx.fillStyle = fill;
+  roundRectPath(ctx, x, y, w, h, r);
+  ctx.fill();
+  ctx.restore();
+
+  // Clip inner gloss + optional diagonal upward arrow watermark
+  ctx.save();
+  roundRectPath(ctx, x + 2, y + 2, w - 4, h - 4, Math.max(2, r - 2));
+  ctx.clip();
+  const glossH = Math.min(h * 0.44, 72);
+  const gloss = ctx.createLinearGradient(0, y, 0, y + glossH);
+  gloss.addColorStop(0, "rgba(255,255,255,0.20)");
+  gloss.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = gloss;
+  ctx.fillRect(x + 2, y + 2, w - 4, glossH);
+  if (watermark) {
+    drawArrowWatermark(ctx, x, y, w, h);
+  }
+  ctx.restore();
+
+  // Crisp gold border + subtle top inner shimmer
+  ctx.save();
+  ctx.strokeStyle = active ? activeBorder : "#ffd24d";
+  ctx.lineWidth = active ? 3.5 : 2.6;
+  roundRectPath(ctx, x, y, w, h, r);
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawCoverImage(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement | undefined,
@@ -110,7 +1018,7 @@ function drawCoverImage(
   y: number,
   w: number,
   h: number,
-  options?: { topAnchor?: boolean; zoom?: number; alpha?: number }
+  options?: { topAnchor?: boolean; zoom?: number; alpha?: number; brighten?: boolean }
 ) {
   if (!img || !img.complete || img.naturalWidth === 0) return;
   const zoom = options?.zoom ?? 1;
@@ -131,7 +1039,11 @@ function drawCoverImage(
   roundRectPath(ctx, x, y, w, h, 0);
   ctx.clip();
   ctx.globalAlpha = options?.alpha ?? 1;
+  if (options?.brighten !== false) {
+    ctx.filter = PHOTO_BRIGHT_FILTER;
+  }
   ctx.drawImage(img, dx, dy, dw, dh);
+  ctx.filter = "none";
   ctx.restore();
 }
 
@@ -228,24 +1140,43 @@ function triggerDownload(blob: Blob, filename: string) {
 
 export async function exportPresentationVideo(options: ExportOptions): Promise<{
   filename: string;
-  format: "mp4" | "webm";
+  format: "mp4";
   downloadUrl: string;
   sizeMb: string;
   voicedScenes: number;
   totalScenes: number;
 }> {
-  const {
-    scenes,
-    customNarrations,
-    aspectMode,
-    voiceId,
-    preset,
-    includeMusic,
-    includeSubtitles,
-    durationMode = "3m",
-    signal,
-    onProgress,
-  } = options;
+  // Freeze immutable snapshot at render start so no live setting change can affect this export
+  const scenes: SceneItem[] = options.scenes.map((s) => ({ ...s }));
+  const customNarrations: Record<string, string> = { ...options.customNarrations };
+  const aspectMode = options.aspectMode;
+  const voiceId: MaleVoiceId = options.voiceId;
+  const preset: AcousticPreset = options.preset;
+  const includeMusic = Boolean(options.includeMusic);
+  const includeSubtitles = Boolean(options.includeSubtitles);
+  const durationMode: "6m" | "3m" = options.durationMode ?? "3m";
+  const signal = options.signal;
+
+  const presetShort =
+    preset === "gema-teater"
+      ? "Gema Teater"
+      : preset === "studio-radio"
+        ? "Studio Radio"
+        : "Jernih Natural";
+  const lockedSummary = [
+    voiceId === "Charon" ? "Charon" : "Fenrir",
+    presetShort,
+    "16:9 HD",
+    "MP4",
+    includeMusic ? "Musik ON" : "Musik OFF",
+    includeSubtitles ? "Subtitle ON" : "Subtitle OFF",
+  ].join(" · ");
+
+  const onProgress = (p: ExportProgress) =>
+    options.onProgress({
+      ...p,
+      lockedSummary: p.lockedSummary ?? lockedSummary,
+    });
 
   void aspectMode;
   const isVertical = false;
@@ -258,6 +1189,12 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
   const urls = new Set<string>([
     ASSETS.kantorHero,
     ASSETS.kantorClosing,
+    ASSETS.masjidBanjar,
+    ASSETS.jembatanPelangi,
+    ASSETS.situMustika,
+    ASSETS.tuguJabar,
+    ASSETS.geloraBanjar,
+    ASSETS.monumenAlunAlun,
     ASSETS.lambangKota,
     ASSETS.logoBerdaya,
     ASSETS.walikota,
@@ -499,8 +1436,8 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
     mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || "";
 
   const recorderOptions: MediaRecorderOptions = {
-    videoBitsPerSecond: isVertical ? 1_450_000 : 1_850_000,
-    audioBitsPerSecond: 160_000,
+    videoBitsPerSecond: isVertical ? 2_400_000 : 3_500_000,
+    audioBitsPerSecond: 192_000,
   };
   if (selectedMime) {
     recorderOptions.mimeType = selectedMime;
@@ -579,220 +1516,409 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
     const activeTarget = activeCue?.targetKey ?? "";
     const targets = new Map<string, PointerRect>();
 
-    // Base obsidian background + ambient glow
-    ctx.fillStyle = "#08080a";
-    ctx.fillRect(0, 0, W, H);
-    const glow = ctx.createRadialGradient(W * 0.72, H * 0.36, 40, W * 0.72, H * 0.36, W * 0.7);
-    glow.addColorStop(0, `${sc.accentHex}30`);
-    glow.addColorStop(1, "transparent");
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, W, H);
+    // Real attached Kota Banjar landmark backdrops — EXACTLY 2 PHOTOS per scene!
+    const kbZoom = 1.0 + progress * 0.06;
+    drawVideotronBg(ctx, W, H, sc.accentHex);
 
-    // Floating embers
+    if (!isVertical) {
+      if (sc.kind === "map-overview") {
+        drawTwoLandmarkBackdrop(
+          ctx,
+          W,
+          H,
+          images.get(ASSETS.situMustika),
+          images.get(ASSETS.tuguJabar),
+          "top-pair",
+          { widthFrac: 0.64, heightFrac: 0.54, focusYA: 0.38, focusYB: 0.58 }
+        );
+      } else if (sc.kind === "macro") {
+        drawTwoLandmarkBackdrop(
+          ctx,
+          W,
+          H,
+          images.get(ASSETS.geloraBanjar),
+          images.get(ASSETS.monumenAlunAlun),
+          "top-pair",
+          { widthFrac: 0.64, heightFrac: 0.58, focusYA: 0.5, focusYB: 0.4 }
+        );
+      } else if (sc.kind === "pillars-grid") {
+        drawTwoLandmarkBackdrop(
+          ctx,
+          W,
+          H,
+          images.get(ASSETS.masjidBanjar),
+          images.get(ASSETS.jembatanPelangi),
+          "top-pair",
+          { widthFrac: 0.64, heightFrac: 0.58, focusYA: 0.3, focusYB: 0.5 }
+        );
+      } else if (sc.kind === "summary-gauge") {
+        drawTwoLandmarkBackdrop(
+          ctx,
+          W,
+          H,
+          images.get(ASSETS.masjidBanjar),
+          images.get(ASSETS.jembatanPelangi),
+          "right-stack",
+          { widthFrac: 0.58, heightFrac: 1.0, focusYA: 0.34, focusYB: 0.5 }
+        );
+      } else if (sc.kind === "opening" || sc.kind === "closing") {
+        drawFeatheredRightPhoto(
+          ctx,
+          W,
+          H,
+          images.get(sc.kind === "opening" ? ASSETS.kantorHero : ASSETS.kantorClosing),
+          0.62,
+          { zoom: kbZoom, focusY: 0.45 }
+        );
+      } else if (sc.kind === "pillar-detail") {
+        const p = getPillarById(sc.pillarId);
+        if (p) {
+          const focusMap: Record<string, { fx: number; fy: number }> = {
+            lokal: { fx: 0.44, fy: 0.38 },
+            pacu: { fx: 0.62, fy: 0.38 },
+            tahan: { fx: 0.42, fy: 0.4 },
+          };
+          const f = focusMap[p.id] ?? { fx: 0.5, fy: 0.35 };
+          drawPillarSeamlessBackdrop(ctx, W, H, images.get(p.photo), {
+            contain: p.photoFit === "contain",
+            cropRightPct: p.photoCropRightPct,
+            focusX: f.fx,
+            focusY: f.fy,
+            leftFeatherFrac: p.id === "bantu" ? 0.05 : 0.09,
+          });
+        }
+      }
+    }
+
+    // Subtle top-right glossy gold & white corner arc framing across all scenes
+    {
+      const sx = W / 1280;
+      const sy = H / 720;
+      ctx.save();
+      const topG = ctx.createLinearGradient(860 * sx, 0, W, 140 * sy);
+      topG.addColorStop(0, "#fff6c2");
+      topG.addColorStop(0.5, "#ffd24d");
+      topG.addColorStop(1, "#d99416");
+      ctx.strokeStyle = topG;
+      ctx.lineWidth = Math.max(8, 13 * Math.min(sx, sy));
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(865 * sx, -10 * sy);
+      ctx.bezierCurveTo(990 * sx, 78 * sy, 1128 * sx, 112 * sy, W + 20, 126 * sy);
+      ctx.stroke();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = Math.max(4, 6 * Math.min(sx, sy));
+      ctx.beginPath();
+      ctx.moveTo(908 * sx, -10 * sy);
+      ctx.bezierCurveTo(1022 * sx, 62 * sy, 1146 * sx, 94 * sy, W + 20, 104 * sy);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Floating luminous gold embers
     for (const p of particles) {
       p.x = (p.x + p.vx + W) % W;
       p.y = (p.y + p.vy + H) % H;
-      ctx.globalAlpha = 0.25 + 0.3 * Math.sin(elapsedSec * 2 + p.phase);
-      ctx.fillStyle = p.gold ? "#f2cf78" : sc.accentHex;
+      ctx.globalAlpha = 0.28 + 0.35 * Math.sin(elapsedSec * 2 + p.phase);
+      ctx.fillStyle = p.gold ? "#ffe27a" : "#ffffff";
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
 
-    // Top masthead (roadside TV high-visibility Logo Kota Banjar & bold header)
+    // Minimal poster-style top-left Kota Banjar masthead ONLY (zero duplicate right-side title!)
     const padX = isVertical ? 28 : 40;
-    const headerH = isVertical ? 64 : 62;
-    drawCrestBadge(ctx, images.get(ASSETS.lambangKota), padX, 8, 42, 48, 9, 4);
-    ctx.font = `800 ${isVertical ? 18 : 24}px "Plus Jakarta Sans", system-ui, sans-serif`;
-    ctx.fillStyle = "#ffffff";
+    const headerH = 66;
+    const animT = easeOutCubic(Math.min(1, progress * 1.65));
+
+    drawCrestBadge(ctx, images.get(ASSETS.lambangKota), padX, 10, 42, 48, 10, 4);
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText("Kaleidoskop Capaian Kinerja Kota Banjar 2026", padX + 56, 32, W * 0.62);
+    ctx.save();
+    ctx.shadowColor = "rgba(0,10,40,0.9)";
+    ctx.shadowBlur = 10;
+    ctx.font = `900 20px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText("KOTA BANJAR", padX + 54, 25);
+    ctx.restore();
 
-    ctx.textAlign = "right";
-    ctx.font = `700 ${isVertical ? 14 : 16.5}px "DM Sans", sans-serif`;
-    ctx.fillStyle = "#f4cf72";
-    ctx.fillText(
-      isVertical ? sc.title : `${sc.title} · 31 Des 2026`,
-      W - padX,
-      32,
-      isVertical ? 260 : 440
-    );
-    // Reset textAlign immediately after right-aligned masthead so downstream scenes never inherit "right"
+    const mastRule = ctx.createLinearGradient(padX + 54, 0, padX + 196, 0);
+    mastRule.addColorStop(0, "#ffd24d");
+    mastRule.addColorStop(0.6, "rgba(255,255,255,0.9)");
+    mastRule.addColorStop(1, "transparent");
+    ctx.fillStyle = mastRule;
+    ctx.fillRect(padX + 54, 38, 144, 2);
+
+    ctx.font = `800 12.5px "DM Sans", sans-serif`;
+    ctx.fillStyle = "#f2f6ff";
+    ctx.fillText("J A W A  B A R A T", padX + 54, 51);
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
 
     const bodyTop = headerH + 6;
-    const subReserve = includeSubtitles ? (isVertical ? 124 : 108) : 24;
+    const subReserve = includeSubtitles ? 98 : 22;
     const bodyH = H - bodyTop - subReserve;
     const bodyW = W - padX * 2;
-    const kbZoom = 1.0 + progress * 0.08;
 
-    // SCENE 01: OPENING
+    // SCENE 01: OPENING — STRICT NON-OVERLAPPING MOCKUP LAYOUT (MODERATE TITLE!)
     if (sc.kind === "opening") {
-      drawCoverImage(ctx, images.get(ASSETS.kantorHero), padX, bodyTop, bodyW, bodyH, {
-        zoom: kbZoom,
-        alpha: 0.58,
-      });
-      const grad = ctx.createLinearGradient(padX, 0, padX + bodyW, 0);
-      grad.addColorStop(0, "rgba(8,8,10,0.95)");
-      grad.addColorStop(0.6, "rgba(8,8,10,0.72)");
-      grad.addColorStop(1, "rgba(8,8,10,0.28)");
-      ctx.fillStyle = grad;
-      ctx.fillRect(padX, bodyTop, bodyW, bodyH);
-
-      const titleRect: PointerRect = isVertical
-        ? { x: padX + 20, y: bodyTop + 34, w: bodyW - 40, h: 250, align: "corner" }
-        : { x: padX + 38, y: bodyTop + 62, w: bodyW * 0.54, h: 360, align: "corner" };
+      const gap = isVertical ? 14 : 20;
+      const leftW = isVertical ? bodyW : Math.round((bodyW - gap) * 0.56);
+      const rightX = isVertical ? padX : padX + leftW + gap;
+      const rightW = isVertical ? bodyW : bodyW - leftW - gap;
+      const titleRect: PointerRect = {
+        x: padX,
+        y: bodyTop + 12,
+        w: leftW,
+        h: isVertical ? bodyH * 0.53 : bodyH - 20,
+        align: "corner",
+      };
       targets.set("title", titleRect);
 
-      drawCrestBadge(ctx, images.get(ASSETS.lambangKota), titleRect.x, titleRect.y, 68, 78, 13, 7);
+      // Moderate headline (NOT oversized!)
+      const headY = isVertical ? titleRect.y + 42 : titleRect.y + 92;
+      const banjarSize = isVertical ? 40 : 48;
+      const masagiSize = isVertical ? 46 : 54;
+      drawGoldSwooshes(ctx, titleRect.x - 4, headY - 30, isVertical ? 0.72 : 0.86);
+
+      ctx.save();
+      ctx.shadowColor = "rgba(0, 10, 42, 0.92)";
+      ctx.shadowBlur = 14;
       ctx.textAlign = "left";
-      ctx.font = `800 26px "DM Sans", sans-serif`;
-      ctx.fillStyle = "#f6d57a";
-      ctx.fillText("Pemerintah Kota Banjar", titleRect.x + 84, titleRect.y + 24);
-      ctx.font = `700 20px "DM Sans", sans-serif`;
-      ctx.fillStyle = "#f5f3ee";
-      ctx.fillText("Provinsi Jawa Barat", titleRect.x + 84, titleRect.y + 54);
-
-      ctx.font = `800 ${isVertical ? 46 : 64}px "Plus Jakarta Sans", sans-serif`;
+      ctx.font = `italic 900 ${banjarSize}px "Plus Jakarta Sans", sans-serif`;
       ctx.fillStyle = "#ffffff";
-      ctx.fillText("Banjar Berdaya", titleRect.x, titleRect.y + 132);
-      ctx.fillStyle = "#f4cf72";
-      ctx.fillText("Bangun Masagi", titleRect.x, titleRect.y + (isVertical ? 186 : 202));
+      const hx = titleRect.x + (isVertical ? 26 : 36);
+      ctx.fillText("BANJAR ", hx, headY);
+      const bW = ctx.measureText("BANJAR ").width;
+      const gText = ctx.createLinearGradient(0, headY - 30, 0, headY + 20);
+      gText.addColorStop(0, "#fff8d1");
+      gText.addColorStop(0.52, "#ffd24d");
+      gText.addColorStop(1, "#e6a200");
+      ctx.fillStyle = gText;
+      ctx.fillText("BERDAYA", hx + bW, headY, Math.max(80, leftW - bW - 40));
 
-      ctx.font = `500 ${isVertical ? 19 : 21}px "DM Sans", sans-serif`;
-      ctx.fillStyle = "#f1ede2";
-      const subLines = wrapText(
+      ctx.font = `italic 900 ${masagiSize}px "Plus Jakarta Sans", sans-serif`;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText("BANGUN MASAGI", titleRect.x + 8, headY + (isVertical ? 52 : 62), leftW - 14);
+      ctx.restore();
+
+      const ulY = headY + (isVertical ? 84 : 100);
+      const ulGrad = ctx.createLinearGradient(titleRect.x + 10, 0, titleRect.x + leftW * 0.78, 0);
+      ulGrad.addColorStop(0, "#ffd24d");
+      ulGrad.addColorStop(0.65, "#fff5bd");
+      ulGrad.addColorStop(1, "transparent");
+      ctx.fillStyle = ulGrad;
+      roundRectPath(ctx, titleRect.x + 10, ulY, leftW * 0.76, 6, 3);
+      ctx.fill();
+
+      const ribY = ulY + 20;
+      const ribH = isVertical ? 38 : 44;
+      drawPosterRibbon(
         ctx,
-        "Kaleidoskop capaian kinerja enam pilar pembangunan per 31 Desember 2026.",
-        titleRect.w
-      );
-      subLines.forEach((ln, idx) =>
-        ctx.fillText(ln, titleRect.x, titleRect.y + (isVertical ? 236 : 262) + idx * 28)
+        titleRect.x + 6,
+        ribY,
+        ribH,
+        "Kaleidoskop Capaian Kinerja Kota Banjar 2026",
+        leftW - 10
       );
 
-      // Bold KPI strip matching live CinemaStage
-      ctx.strokeStyle = "rgba(245,243,238,0.24)";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(titleRect.x, titleRect.y + 332);
-      ctx.lineTo(titleRect.x + Math.min(titleRect.w, 500), titleRect.y + 332);
-      ctx.stroke();
-      ctx.font = `800 24px "JetBrains Mono", monospace`;
-      ctx.fillStyle = "#f4cf72";
-      ctx.fillText("99,02%", titleRect.x, titleRect.y + 362);
-      ctx.font = `600 15px "DM Sans", sans-serif`;
-      ctx.fillStyle = "#e4e0d5";
-      ctx.fillText("Efektivitas", titleRect.x + 106, titleRect.y + 362);
-      ctx.font = `800 24px "JetBrains Mono", monospace`;
-      ctx.fillStyle = "#ffffff";
-      ctx.fillText("Rp 82,90 M", titleRect.x + 220, titleRect.y + 362);
-      ctx.font = `600 15px "DM Sans", sans-serif`;
-      ctx.fillStyle = "#e4e0d5";
-      ctx.fillText("Realisasi", titleRect.x + 382, titleRect.y + 362);
+      // 3 glossy Royal Blue medallion KPI cards strictly contained in left column
+      const kpiGap = isVertical ? 10 : 14;
+      const kpiW = (leftW - 8 - kpiGap * 2) / 3;
+      const medR = isVertical ? 20 : 25;
+      const kpiTop = ribY + ribH + medR + 18;
+      const kpiH = isVertical ? 114 : 148;
 
+      [
+        { kind: "trend" as MedallionKind, val: "99,02%", l1: "Realisasi", l2: "6 Pilar", col: "#ffffff" },
+        { kind: "wallet" as MedallionKind, val: "Rp 82,90 M", l1: "Total Realisasi", l2: "6 Pilar", col: "#ffe27a" },
+        { kind: "users" as MedallionKind, val: "IPM 76,25", l1: "Indeks Pembangunan", l2: "Manusia", col: "#ffffff" },
+      ].forEach((item, idx) => {
+        const kx = titleRect.x + 4 + idx * (kpiW + kpiGap);
+        drawVideotronCard(ctx, kx, kpiTop, kpiW, kpiH, 16, false, "#ffe27a", true);
+        drawPosterMedallion(ctx, kx + kpiW / 2, kpiTop, medR, item.kind);
+
+        ctx.textAlign = "center";
+        ctx.save();
+        ctx.shadowColor = "rgba(0,10,40,0.9)";
+        ctx.shadowBlur = 10;
+        ctx.font = `italic 900 ${isVertical ? 24 : 33}px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillStyle = item.col;
+        ctx.fillText(item.val, kx + kpiW / 2, kpiTop + (isVertical ? 48 : 62), kpiW - 16);
+        ctx.restore();
+
+        ctx.font = `800 ${isVertical ? 12.5 : 15}px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(item.l1, kx + kpiW / 2, kpiTop + (isVertical ? 78 : 104), kpiW - 12);
+        if (item.l2) {
+          ctx.fillStyle = "#ffe27a";
+          ctx.font = `900 ${isVertical ? 12.5 : 15}px "Plus Jakarta Sans", sans-serif`;
+          ctx.fillText(item.l2, kx + kpiW / 2, kpiTop + (isVertical ? 96 : 126), kpiW - 12);
+        }
+      });
+
+      // Right leaders standing tall directly over open full-bleed Kantor Wali Kota + sleek bottom-right 2-line nameplate
       const leadRect: PointerRect = isVertical
-        ? { x: padX + 20, y: bodyTop + bodyH - 460, w: bodyW - 40, h: 440, align: "top" }
-        : { x: padX + bodyW * 0.56, y: bodyTop + 18, w: bodyW * 0.43, h: bodyH - 22, align: "top" };
+        ? { x: padX, y: bodyTop + Math.round(bodyH * 0.56), w: bodyW, h: Math.round(bodyH * 0.43), align: "top" }
+        : { x: rightX, y: bodyTop + 2, w: rightW, h: bodyH - 4, align: "top" };
       targets.set("leaders", leadRect);
 
-      // Draw Wakil slightly behind and matched in size so Wali Kota steps gently forward
-      const nameBoxH = 58;
-      const figH = leadRect.h - nameBoxH - 4;
-      const halfW = leadRect.w * 0.54;
       ctx.save();
-      ctx.globalAlpha = 0.94;
-      ctx.shadowColor = "rgba(0,0,0,0.6)";
-      ctx.shadowBlur = 12;
+      if (isVertical) {
+        drawCurvedPhotoPanelPath(ctx, leadRect.x, leadRect.y, leadRect.w, leadRect.h, true);
+        ctx.clip();
+        drawCoverImage(ctx, images.get(ASSETS.kantorHero), leadRect.x, leadRect.y, leadRect.w, leadRect.h, {
+          zoom: kbZoom,
+          alpha: 0.96,
+          brighten: true,
+        });
+        const rFade = ctx.createLinearGradient(0, leadRect.y, 0, leadRect.y + leadRect.h);
+        rFade.addColorStop(0, "rgba(6,42,120,0.28)");
+        rFade.addColorStop(0.55, "rgba(6,42,120,0.12)");
+        rFade.addColorStop(1, "rgba(2,18,56,0.82)");
+        ctx.fillStyle = rFade;
+        ctx.fillRect(leadRect.x, leadRect.y, leadRect.w, leadRect.h);
+      }
+
+      const nameBoxH = isVertical ? 60 : 72;
+      const figH = leadRect.h - nameBoxH + 16;
+      const halfW = leadRect.w * 0.54;
+
+      ctx.save();
+      ctx.globalAlpha = 0.98;
+      ctx.filter = "brightness(1.07) contrast(1.05)";
+      ctx.shadowColor = "rgba(0,10,40,0.75)";
+      ctx.shadowBlur = 18;
       drawContainImage(
         ctx,
         images.get(ASSETS.wakilWalikota),
-        leadRect.x + leadRect.w - halfW * 0.97 + 4,
-        leadRect.y + Math.round(figH * 0.06),
-        halfW * 0.97,
-        Math.round(figH * 0.94),
+        leadRect.x + leadRect.w - halfW + 4,
+        leadRect.y + Math.round(figH * 0.04),
+        halfW,
+        Math.round(figH * 0.96),
         { bottomAlign: true }
       );
+      ctx.filter = "none";
       ctx.restore();
+
       ctx.save();
-      ctx.shadowColor = "rgba(0,0,0,0.92)";
-      ctx.shadowBlur = 28;
+      ctx.filter = "brightness(1.11) contrast(1.06)";
+      ctx.shadowColor = "rgba(0,10,40,0.9)";
+      ctx.shadowBlur = 24;
       drawContainImage(
         ctx,
         images.get(ASSETS.walikota),
-        leadRect.x + Math.round(leadRect.w * 0.05),
-        leadRect.y + Math.round(figH * 0.02),
-        halfW * 1.03,
-        Math.round(figH * 0.98),
+        leadRect.x + Math.round(leadRect.w * 0.02),
+        leadRect.y - 4,
+        halfW * 1.04,
+        Math.round(figH * 1.0),
         { bottomAlign: true }
       );
+      ctx.filter = "none";
       ctx.restore();
+
+      // Sleek floating royal-blue gold-bordered 2-line nameplate anchored bottom-right
       const boxY = leadRect.y + leadRect.h - nameBoxH;
-      ctx.fillStyle = "rgba(8,8,10,0.94)";
-      roundRectPath(ctx, leadRect.x + 4, boxY, leadRect.w - 8, nameBoxH - 2, 10);
-      ctx.fill();
-      ctx.strokeStyle = activeTarget === "leaders" ? "#f0c869" : "rgba(212,166,74,0.58)";
-      ctx.lineWidth = 2;
-      ctx.stroke();
+      const npPad = isVertical ? 0 : 8;
+      const npW = leadRect.w - npPad * 2;
+      drawVideotronCard(ctx, leadRect.x + npPad, boxY, npW, nameBoxH, isVertical ? 0 : 16, false, "#ffd457");
       ctx.textAlign = "center";
-      ctx.font = `700 ${isVertical ? 16 : 17.5}px "DM Sans", sans-serif`;
-      ctx.fillStyle = "#f8e1a6";
-      ctx.fillText(
-        "Wali Kota Ir. H. Sudarsono",
-        leadRect.x + leadRect.w / 2,
-        boxY + 19,
-        leadRect.w - 22
-      );
-      ctx.fillText(
-        "Wakil Wali Kota Dr. H. Supriana, M.Pd.",
-        leadRect.x + leadRect.w / 2,
-        boxY + 41,
-        leadRect.w - 22
-      );
+      ctx.font = `800 ${isVertical ? 16 : 20}px "Plus Jakarta Sans", sans-serif`;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText("Wali Kota Ir. H. Sudarsono", leadRect.x + leadRect.w / 2, boxY + (isVertical ? 20 : 24), npW - 22);
+      ctx.fillStyle = "#ffe27a";
+      ctx.fillText("Wakil Wali Kota Dr. H. Supriana, M.Pd.", leadRect.x + leadRect.w / 2, boxY + (isVertical ? 44 : 50), npW - 22);
+      ctx.restore();
+
+      if (isVertical) {
+        ctx.save();
+        ctx.strokeStyle = activeTarget === "leaders" ? "#fff4b5" : "#ffd24d";
+        ctx.lineWidth = activeTarget === "leaders" ? 5 : 4;
+        drawCurvedPhotoPanelPath(ctx, leadRect.x, leadRect.y, leadRect.w, leadRect.h, true);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
-    // SCENE 02: DUAL ANIMATED MAP
+    // SCENE 02: ENLARGED DUAL MAP MATCHING MOCKUP
     else if (sc.kind === "map-overview") {
+      // Moderate headline + white capsule ribbon shifted gently lower so Situ Mustika & Tugu show clearly above
+      const mapTitleY = bodyTop + (isVertical ? 22 : 52);
+      ctx.save();
+      ctx.shadowColor = "rgba(0,10,42,0.9)";
+      ctx.shadowBlur = 12;
       ctx.textAlign = "left";
-      ctx.font = `700 15.5px "DM Sans", sans-serif`;
-      ctx.fillStyle = "#ff6fa4";
-      ctx.fillText("Posisi Geografis · Provinsi Jawa Barat", padX, bodyTop + 14);
-      ctx.font = `800 ${isVertical ? 30 : 38}px "Plus Jakarta Sans", sans-serif`;
+      ctx.font = `italic 900 ${isVertical ? 28 : 36}px "Plus Jakarta Sans", sans-serif`;
+      const hg = ctx.createLinearGradient(0, mapTitleY - 18, 0, mapTitleY + 18);
+      hg.addColorStop(0, "#fff8d1");
+      hg.addColorStop(0.55, "#ffd24d");
+      hg.addColorStop(1, "#e6a200");
+      ctx.fillStyle = hg;
+      const p1 = "PETA KOTA BANJAR ";
+      ctx.fillText(p1, padX, mapTitleY);
+      const p1W = ctx.measureText(p1).width;
       ctx.fillStyle = "#ffffff";
-      ctx.fillText("Peta Kota Banjar", padX, bodyTop + 46);
+      ctx.fillText("PROVINSI JAWA BARAT", padX + p1W, mapTitleY, Math.max(120, bodyW - p1W - 24));
+      ctx.restore();
 
-      const mTop = bodyTop + 72;
-      const mH = bodyH - 102;
+      const activeDistrict = BANJAR_DISTRICTS.find((d) => d.id === activeTarget);
+      drawPosterRibbon(
+        ctx,
+        padX,
+        mapTitleY + 26,
+        36,
+        activeDistrict
+          ? `Sorotan: ${activeDistrict.name}`
+          : "Kecamatan Banjar · Purwaharja · Pataruman · Langensari",
+        bodyW
+      );
+
+      const mTop = mapTitleY + 74;
+      const mH = bodyTop + bodyH - mTop - 4;
+      const mGap = 18;
       const jBox = isVertical
-        ? { x: padX, y: mTop, w: bodyW, h: mH * 0.44 }
-        : { x: padX, y: mTop, w: bodyW * 0.42, h: mH };
+        ? { x: padX, y: mTop, w: bodyW, h: Math.round((mH - mGap) * 0.44) }
+        : { x: padX, y: mTop, w: Math.round((bodyW - mGap) * 0.42), h: mH };
       const bBox = isVertical
-        ? { x: padX, y: mTop + mH * 0.48, w: bodyW, h: mH * 0.52 }
-        : { x: padX + bodyW * 0.45, y: mTop, w: bodyW * 0.55, h: mH };
+        ? { x: padX, y: mTop + jBox.h + mGap, w: bodyW, h: mH - jBox.h - mGap }
+        : { x: padX + jBox.w + mGap, y: mTop, w: bodyW - jBox.w - mGap, h: mH };
 
-      // Jabar card
-      ctx.fillStyle = "rgba(18,16,24,0.95)";
-      roundRectPath(ctx, jBox.x, jBox.y, jBox.w, jBox.h, 12);
+      // LEFT: Enlarged Provinsi Jawa Barat
+      drawVideotronCard(ctx, jBox.x, jBox.y, jBox.w, jBox.h, 16, activeTarget === "jabar", "#ffe27a");
+      ctx.textAlign = "left";
+      ctx.font = `900 18px "Plus Jakarta Sans", sans-serif`;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText("Provinsi Jawa Barat", jBox.x + 16, jBox.y + 24);
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#ffe27a";
+      ctx.fillText("Kota Banjar", jBox.x + jBox.w - 16, jBox.y + 24);
+
+      const jInnerX = jBox.x + 14;
+      const jInnerY = jBox.y + 42;
+      const jInnerW = jBox.w - 28;
+      const jInnerH = jBox.h - 78;
+      ctx.fillStyle = "#ffffff";
+      roundRectPath(ctx, jInnerX, jInnerY, jInnerW, jInnerH, 12);
       ctx.fill();
-      ctx.strokeStyle = activeTarget === "jabar" ? "#ff4c90" : "rgba(245,243,238,0.14)";
-      ctx.lineWidth = activeTarget === "jabar" ? 2.5 : 1;
-      ctx.stroke();
 
-      const jImgW = Math.min(jBox.w - 30, ((jBox.h - 50) * 243) / 171);
+      const jImgW = Math.min(jInnerW - 14, ((jInnerH - 14) * 243) / 171);
       const jImgH = (jImgW * 171) / 243;
-      const jImgX = jBox.x + (jBox.w - jImgW) / 2;
-      const jImgY = jBox.y + 34 + (jBox.h - 50 - jImgH) / 2;
+      const jImgX = jInnerX + (jInnerW - jImgW) / 2;
+      const jImgY = jInnerY + (jInnerH - jImgH) / 2;
+      ctx.save();
+      ctx.filter = PHOTO_BRIGHT_FILTER;
       drawContainImage(ctx, images.get(ASSETS.mapJabar), jImgX, jImgY, jImgW, jImgH);
+      ctx.filter = "none";
+      ctx.restore();
 
       const bx = jImgX + (JABAR_BANJAR_COORDS.xPct / 100) * jImgW;
       const by = jImgY + (JABAR_BANJAR_COORDS.yPct / 100) * jImgH;
-      targets.set("jabar", { x: bx - 12, y: by - 12, w: 24, h: 24, align: "center" });
+      targets.set("jabar", { x: bx - 14, y: by - 14, w: 28, h: 28, align: "center" });
 
       const pulseR = 14 + Math.sin(elapsedSec * 7) * 6;
       ctx.strokeStyle = "#ff3a82";
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.arc(bx, by, pulseR, 0, Math.PI * 2);
       ctx.stroke();
@@ -801,32 +1927,42 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
       ctx.arc(bx, by, 7, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.textAlign = "left";
-      ctx.font = `700 15.5px "DM Sans", sans-serif`;
+      // Legend footer
+      ctx.textAlign = "center";
+      ctx.font = `800 13px "Plus Jakarta Sans", sans-serif`;
       ctx.fillStyle = "#ffffff";
-      ctx.fillText("1. Peta Provinsi Jawa Barat", jBox.x + 14, jBox.y + 22);
+      ctx.fillText("● Kota Banjar   ● Jawa Barat", jBox.x + jBox.w / 2, jBox.y + jBox.h - 17);
 
-      // Banjar card
-      ctx.fillStyle = "rgba(18,17,14,0.95)";
-      roundRectPath(ctx, bBox.x, bBox.y, bBox.w, bBox.h, 12);
+      // RIGHT: Enlarged Peta Kota Banjar + 4-district pill strip below
+      drawVideotronCard(ctx, bBox.x, bBox.y, bBox.w, bBox.h, 16, activeTarget !== "jabar", "#ffe27a");
+      ctx.textAlign = "left";
+      ctx.font = `900 18px "Plus Jakarta Sans", sans-serif`;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText("Peta Kota Banjar", bBox.x + 16, bBox.y + 24);
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#ffe27a";
+      ctx.fillText(activeDistrict ? activeDistrict.name : "4 Kecamatan", bBox.x + bBox.w - 16, bBox.y + 24);
+
+      const bInnerX = bBox.x + 14;
+      const bInnerY = bBox.y + 42;
+      const bInnerW = bBox.w - 28;
+      const bInnerH = bBox.h - 94;
+      ctx.fillStyle = "#ffffff";
+      roundRectPath(ctx, bInnerX, bInnerY, bInnerW, bInnerH, 12);
       ctx.fill();
-      ctx.strokeStyle = activeTarget !== "jabar" ? "#d4a64a" : "rgba(245,243,238,0.14)";
-      ctx.lineWidth = activeTarget !== "jabar" ? 2.5 : 1;
+      ctx.strokeStyle = "#ffd24d";
+      ctx.lineWidth = 2;
       ctx.stroke();
-      ctx.fillStyle = "#f5f3ee";
-      ctx.fillText("2. Peta Kota Banjar", bBox.x + 14, bBox.y + 20);
 
-      const bPad = 18;
-      const bMaxW = bBox.w - bPad * 2;
-      const bMaxH = bBox.h - 60;
-      const bImgW = Math.min(bMaxW, (bMaxH * 960) / 544);
+      const bImgW = Math.min(bInnerW - 12, ((bInnerH - 12) * 960) / 544);
       const bImgH = (bImgW * 544) / 960;
-      const bImgX = bBox.x + (bBox.w - bImgW) / 2;
-      const bImgY = bBox.y + 38 + (bMaxH - bImgH) / 2;
-      ctx.fillStyle = "#fafaf6";
-      roundRectPath(ctx, bImgX, bImgY, bImgW, bImgH, 8);
-      ctx.fill();
+      const bImgX = bInnerX + (bInnerW - bImgW) / 2;
+      const bImgY = bInnerY + (bInnerH - bImgH) / 2;
+      ctx.save();
+      ctx.filter = PHOTO_BRIGHT_FILTER;
       drawContainImage(ctx, images.get(ASSETS.mapBanjar), bImgX, bImgY, bImgW, bImgH);
+      ctx.filter = "none";
+      ctx.restore();
 
       for (const d of BANJAR_DISTRICTS) {
         const px = bImgX + (d.xPct / 100) * bImgW;
@@ -835,71 +1971,132 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
         targets.set(d.id, { x: px - 14, y: py - 14, w: 28, h: 28, align: "center" });
         if (act) {
           ctx.strokeStyle = d.color;
-          ctx.lineWidth = 2.5;
+          ctx.lineWidth = 3;
           ctx.beginPath();
-          ctx.arc(px, py, 16 + Math.sin(elapsedSec * 9) * 5, 0, Math.PI * 2);
+          ctx.arc(px, py, 18 + Math.sin(elapsedSec * 9) * 5, 0, Math.PI * 2);
           ctx.stroke();
         }
-        ctx.fillStyle = act ? "#09090d" : "rgba(9,9,13,0.82)";
+        ctx.fillStyle = act ? "#041c52" : "rgba(4,24,72,0.92)";
         const label = d.name.replace("Kec. ", "");
-        ctx.font = `800 ${act ? 14 : 13}px "DM Sans", sans-serif`;
-        const tw = ctx.measureText(label).width + 20;
-        roundRectPath(ctx, px - tw / 2, py - 13, tw, 26, 13);
+        ctx.font = `800 ${act ? 16 : 14}px "Plus Jakarta Sans", sans-serif`;
+        const tw = ctx.measureText(label).width + 22;
+        roundRectPath(ctx, px - tw / 2, py - 14, tw, 28, 14);
         ctx.fill();
-        ctx.strokeStyle = act ? d.color : "rgba(255,255,255,0.45)";
-        ctx.lineWidth = act ? 2 : 1;
+        ctx.strokeStyle = act ? "#ffe27a" : d.color;
+        ctx.lineWidth = act ? 2.5 : 2;
         ctx.stroke();
         ctx.textAlign = "center";
-        ctx.fillStyle = act ? d.color : "#ffffff";
+        ctx.fillStyle = act ? "#ffe27a" : "#ffffff";
         ctx.fillText(label, px, py + 0.5);
+      }
+
+      // Factual neighbor labels inside Kota Banjar map frame
+      ctx.font = `800 11.5px "Plus Jakarta Sans", sans-serif`;
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#041a4d";
+      ctx.fillText("Kab. Ciamis", bInnerX + 12, bInnerY + bInnerH - 14);
+      ctx.textAlign = "right";
+      ctx.fillText("Kab. Cilacap", bInnerX + bInnerW - 12, bInnerY + bInnerH - 14);
+
+      // 4-district horizontal strip below map
+      const stripY = bBox.y + bBox.h - 42;
+      const chipGap = 10;
+      const chipW = (bInnerW - chipGap * 3) / 4;
+      BANJAR_DISTRICTS.forEach((d, idx) => {
+        const act = activeTarget === d.id;
+        const cx = bInnerX + idx * (chipW + chipGap);
+        ctx.fillStyle = act ? "#ffd24d" : "rgba(4,26,77,0.92)";
+        roundRectPath(ctx, cx, stripY, chipW, 30, 15);
+        ctx.fill();
+        ctx.strokeStyle = act ? "#ffffff" : d.color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.textAlign = "center";
+        ctx.font = `900 14px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillStyle = act ? "#041a4d" : "#ffffff";
+        ctx.fillText(d.name.replace("Kec. ", ""), cx + chipW / 2, stripY + 15.5, chipW - 10);
+      });
+
+      // Clean ZOOM badge on seam
+      if (!isVertical) {
+        const zx = jBox.x + jBox.w + mGap / 2;
+        const zy = mTop + mH / 2;
+        ctx.fillStyle = "#041a4d";
+        roundRectPath(ctx, zx - 34, zy - 14, 68, 28, 14);
+        ctx.fill();
+        ctx.strokeStyle = "#ffe27a";
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+        ctx.textAlign = "center";
+        ctx.font = `900 12px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillStyle = "#ffe27a";
+        ctx.fillText("ZOOM →", zx, zy + 0.5);
       }
     }
 
-    // SCENE 03: MACRO INDICATORS (Tingkat Pengangguran Terbuka full name!)
+    // SCENE 03: MACRO INDICATORS — MODERATE TITLE + ENLARGED 2025/2026 CHARTS
     else if (sc.kind === "macro") {
-      drawCoverImage(ctx, images.get(ASSETS.kantorHero), padX, bodyTop, bodyW, bodyH, {
-        alpha: 0.14,
-      });
+      // Moderate headline + white capsule ribbon shifted gently lower so Gelora & Monumen Alun-Alun show clearly above
+      const macroTitleY = bodyTop + (isVertical ? 22 : 98);
+      drawGoldSwooshes(ctx, padX - 4, macroTitleY - 24, 0.78);
+      ctx.save();
+      ctx.shadowColor = "rgba(0,10,42,0.9)";
+      ctx.shadowBlur = 12;
       ctx.textAlign = "left";
-      ctx.font = `700 16px "DM Sans", sans-serif`;
-      ctx.fillStyle = "#f0c869";
-      ctx.fillText("Perbandingan Tahunan · 2025 ke 2026", padX, bodyTop + 18);
-      ctx.font = `800 ${isVertical ? 30 : 38}px "Plus Jakarta Sans", sans-serif`;
+      ctx.font = `italic 900 ${isVertical ? 28 : 38}px "Plus Jakarta Sans", sans-serif`;
+      const hg = ctx.createLinearGradient(0, macroTitleY - 18, 0, macroTitleY + 18);
+      hg.addColorStop(0, "#fff8d1");
+      hg.addColorStop(0.55, "#ffd24d");
+      hg.addColorStop(1, "#e6a200");
+      ctx.fillStyle = hg;
+      const m1 = "INDIKATOR MAKRO ";
+      ctx.fillText(m1, padX + 30, macroTitleY);
+      const m1W = ctx.measureText(m1).width;
       ctx.fillStyle = "#ffffff";
-      ctx.fillText("Indikator Makro Kota Banjar", padX, bodyTop + 52);
+      ctx.fillText("2025 KE 2026", padX + 30 + m1W, macroTitleY, Math.max(120, bodyW - m1W - 44));
+      ctx.restore();
 
+      drawPosterRibbon(
+        ctx,
+        padX + 4,
+        macroTitleY + 26,
+        38,
+        "Efektivitas 99,02% · Total Realisasi Rp 82,90 M",
+        bodyW - 8
+      );
+
+      const medR = isVertical ? 20 : 21;
+      const gap = isVertical ? 14 : 18;
       const cols = isVertical ? 2 : 4;
       const rows = isVertical ? 2 : 1;
-      const gap = 18;
       const cardW = (bodyW - gap * (cols - 1)) / cols;
-      const cardH = isVertical ? 280 : 320;
-      const gridY = bodyTop + 96;
+      const gridTop = macroTitleY + 80 + medR;
+      const availH = bodyTop + bodyH - gridTop - 6;
+      const cardH = Math.min(isVertical ? 290 : 302, (availH - gap * (rows - 1)) / rows);
 
       MACRO_INDICATORS.forEach((m, i) => {
         const col = i % cols;
         const row = Math.floor(i / cols);
         const cx = padX + col * (cardW + gap);
-        const cy = gridY + row * (cardH + gap);
+        const cy = gridTop + row * (cardH + gap + medR * 0.9);
         const act = activeTarget === m.id;
         targets.set(m.id, { x: cx, y: cy, w: cardW, h: cardH, align: "corner" });
 
-        ctx.fillStyle = act ? "rgba(26,26,37,0.96)" : "rgba(16,16,21,0.82)";
-        roundRectPath(ctx, cx, cy, cardW, cardH, 12);
-        ctx.fill();
-        ctx.strokeStyle = act ? "#f0c869" : "rgba(245,243,238,0.12)";
-        ctx.lineWidth = act ? 2.5 : 1;
-        ctx.stroke();
+        drawVideotronCard(ctx, cx, cy, cardW, cardH, 18, act, "#ffe27a", true);
+        const mKind: MedallionKind =
+          m.direction === "up-good" ? "up" : m.direction === "down-good" ? "down" : "flat";
+        drawPosterMedallion(ctx, cx + cardW / 2, cy, medR, mKind);
 
-        ctx.textAlign = "left";
-        ctx.font = `700 16.5px "DM Sans", sans-serif`;
-        ctx.fillStyle = "#f1ede2";
-        const lblLines = wrapText(ctx, m.shortLabel, cardW - 30);
-        lblLines.slice(0, 2).forEach((ln, idx) => ctx.fillText(ln, cx + 15, cy + 26 + idx * 20));
+        const displayTitle = m.id === "tpt" ? "PENGANGGURAN TERBUKA" : m.shortLabel.toUpperCase();
+        ctx.textAlign = "center";
+        ctx.font = `900 ${isVertical ? 15 : 17.5}px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillStyle = "#ffffff";
+        const lblLines = wrapText(ctx, displayTitle, cardW - 24).slice(0, 2);
+        lblLines.forEach((ln, idx) => ctx.fillText(ln, cx + cardW / 2, cy + 40 + idx * 21));
 
         const mCue = cues.find((c) => c.targetKey === m.id);
         const mStart = mCue?.startRatio ?? 0;
         const mSpan = Math.max(0.12, (mCue?.endRatio ?? 1) - mStart);
-        // Animate each indicator bar & value precisely when spoken by narrator
         const localT =
           progress >= (mCue?.endRatio ?? 1)
             ? 1
@@ -907,60 +2104,104 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
               ? 0
               : easeOutCubic(Math.min(1, (progress - mStart) / (mSpan * 0.65)));
         const val = m.value2025 + (m.value2026 - m.value2025) * localT;
-        ctx.font = `800 40px "JetBrains Mono", monospace`;
-        ctx.fillStyle = act ? "#f2cf78" : "#ffffff";
+
+        ctx.save();
+        ctx.shadowColor = "rgba(0,10,40,0.9)";
+        ctx.shadowBlur = 12;
+        ctx.font = `italic 900 ${isVertical ? 36 : 48}px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillStyle = i % 2 === 0 ? "#ffffff" : "#ffe27a";
         ctx.fillText(
           val.toFixed(2).replace(".", ",") + (m.unit === "%" ? "%" : ""),
-          cx + 15,
-          cy + 94
+          cx + cardW / 2,
+          cy + (isVertical ? 102 : 114),
+          cardW - 22
         );
-        ctx.font = `700 15.5px "JetBrains Mono", monospace`;
-        ctx.fillStyle = m.accentHex;
-        ctx.fillText(m.deltaLabel, cx + 15, cy + 128);
+        ctx.restore();
 
-        // 2025 vs 2026 bars
-        const bAreaY = cy + cardH - 44;
-        const maxBarH = 120;
-        const h25 =
-          Math.max(0.2, Math.min(0.95, (m.value2025 - m.chartMin) / (m.chartMax - m.chartMin))) *
-          maxBarH;
-        const h26 =
-          (h25 / maxBarH +
-            (Math.max(0.2, Math.min(0.95, (m.value2026 - m.chartMin) / (m.chartMax - m.chartMin))) -
-              h25 / maxBarH) *
-              localT) *
-          maxBarH;
+        ctx.font = `900 ${isVertical ? 14 : 17.5}px "JetBrains Mono", monospace`;
+        ctx.fillStyle = "#ffe27a";
+        ctx.fillText(m.deltaLabel, cx + cardW / 2, cy + (isVertical ? 132 : 150), cardW - 22);
+
+        // Slightly compacted aligned comparison bars so real Kota Banjar landmark photos show clearly above
+        const bAreaY = cy + cardH - 30;
+        const maxBarH = Math.max(58, Math.min(76, cardH - (isVertical ? 196 : 212)));
+        const frac25 = Math.max(0.26, Math.min(0.96, (m.value2025 - m.chartMin) / (m.chartMax - m.chartMin)));
+        const frac26Target = Math.max(0.26, Math.min(0.96, (m.value2026 - m.chartMin) / (m.chartMax - m.chartMin)));
+        const h25 = frac25 * maxBarH;
+        const h26 = (frac25 + (frac26Target - frac25) * localT) * maxBarH;
         const bw = (cardW - 60) / 2;
-        ctx.fillStyle = "rgba(245,243,238,0.28)";
-        ctx.fillRect(cx + 22, bAreaY - h25, bw, h25);
-        ctx.fillStyle = act ? "#f2cf78" : m.accentHex;
-        ctx.fillRect(cx + 38 + bw, bAreaY - h26, bw, h26);
+
+        ctx.strokeStyle = "rgba(255,255,255,0.34)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx + 18, bAreaY);
+        ctx.lineTo(cx + cardW - 18, bAreaY);
+        ctx.stroke();
+
+        ctx.fillStyle = "rgba(158, 197, 255, 0.9)";
+        roundRectPath(ctx, cx + 22, bAreaY - h25, bw, h25, 8);
+        ctx.fill();
+
+        const bGrad = ctx.createLinearGradient(0, bAreaY - h26, 0, bAreaY);
+        bGrad.addColorStop(0, "#fff6c2");
+        bGrad.addColorStop(1, "#f5b800");
+        ctx.fillStyle = bGrad;
+        roundRectPath(ctx, cx + 38 + bw, bAreaY - h26, bw, h26, 8);
+        ctx.fill();
 
         ctx.textAlign = "center";
-        ctx.font = `700 14.5px "JetBrains Mono", monospace`;
-        ctx.fillStyle = "#d4d0c5";
-        ctx.fillText("2025", cx + 22 + bw / 2, bAreaY + 20);
-        ctx.fillStyle = act ? "#f2cf78" : "#ffffff";
-        ctx.fillText("2026", cx + 38 + bw * 1.5, bAreaY + 20);
+        ctx.font = `800 ${isVertical ? 12.5 : 15}px "JetBrains Mono", monospace`;
+        ctx.fillStyle = "#dbe9ff";
+        ctx.fillText(m.value2025.toFixed(2).replace(".", ","), cx + 22 + bw / 2, bAreaY - h25 - 12);
+        ctx.fillStyle = "#ffe27a";
+        ctx.fillText(val.toFixed(2).replace(".", ","), cx + 38 + bw * 1.5, bAreaY - h26 - 12);
+
+        ctx.font = `900 ${isVertical ? 13 : 15.5}px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText("2025", cx + 22 + bw / 2, bAreaY + 19);
+        ctx.fillStyle = "#ffe27a";
+        ctx.fillText("2026", cx + 38 + bw * 1.5, bAreaY + 19);
       });
     }
 
-    // SCENE 04: 6 PILLARS GRID
+    // SCENE 04: ENAM PILAR — EXACT 3x2 LEFT-MEDALLION HORIZONTAL CARDS
     else if (sc.kind === "pillars-grid") {
+      const pTitleY = bodyTop + (isVertical ? 22 : 98);
+      drawGoldSwooshes(ctx, padX - 4, pTitleY - 24, 0.78);
+      ctx.save();
+      ctx.shadowColor = "rgba(0,10,42,0.9)";
+      ctx.shadowBlur = 12;
       ctx.textAlign = "left";
-      ctx.font = `700 16px "DM Sans", sans-serif`;
-      ctx.fillStyle = "#f0c869";
-      ctx.fillText("Arsitektur Program Prioritas Kota Banjar", padX, bodyTop + 18);
-      ctx.font = `800 ${isVertical ? 30 : 38}px "Plus Jakarta Sans", sans-serif`;
+      ctx.font = `italic 900 ${isVertical ? 28 : 40}px "Plus Jakarta Sans", sans-serif`;
+      const hg = ctx.createLinearGradient(0, pTitleY - 18, 0, pTitleY + 18);
+      hg.addColorStop(0, "#fff8d1");
+      hg.addColorStop(0.55, "#ffd24d");
+      hg.addColorStop(1, "#e6a200");
+      ctx.fillStyle = hg;
+      const e1 = "ENAM PILAR ";
+      ctx.fillText(e1, padX + 30, pTitleY);
+      const e1W = ctx.measureText(e1).width;
       ctx.fillStyle = "#ffffff";
-      ctx.fillText("Enam Pilar Program Berdaya", padX, bodyTop + 52);
+      ctx.fillText("PROGRAM BERDAYA", padX + 30 + e1W, pTitleY, Math.max(120, bodyW - e1W - 52));
+      ctx.restore();
+
+      drawPosterRibbon(
+        ctx,
+        padX + 4,
+        pTitleY + 26,
+        38,
+        "Kaleidoskop Capaian Kinerja Enam Pilar Kota Banjar 2026",
+        bodyW - 8
+      );
 
       const cols = isVertical ? 2 : 3;
-      const rows = Math.ceil(6 / cols);
-      const gap = 16;
+      const rows = isVertical ? 3 : 2;
+      const gap = isVertical ? 14 : 18;
       const cardW = (bodyW - gap * (cols - 1)) / cols;
-      const cardH = Math.min(200, (bodyH - 108 - gap * (rows - 1)) / rows);
-      const gy = bodyTop + 90;
+      const gTop = pTitleY + 80;
+      const cardH = Math.min(isVertical ? 200 : 146, (bodyTop + bodyH - gTop - 6 - gap * (rows - 1)) / rows);
+      const totalH = cardH * rows + gap * (rows - 1);
+      const gy = bodyTop + bodyH - totalH - 6;
 
       PILLARS.forEach((p, i) => {
         const cx = padX + (i % cols) * (cardW + gap);
@@ -968,60 +2209,57 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
         const act = activeTarget === p.id;
         targets.set(p.id, { x: cx, y: cy, w: cardW, h: cardH, align: "corner" });
 
-        ctx.fillStyle = act ? "rgba(26,26,37,0.96)" : "rgba(16,16,21,0.82)";
-        roundRectPath(ctx, cx, cy, cardW, cardH, 12);
-        ctx.fill();
-        ctx.strokeStyle = act ? p.accentHex : "rgba(245,243,238,0.12)";
-        ctx.lineWidth = act ? 2.5 : 1;
-        ctx.stroke();
+        drawVideotronCard(ctx, cx, cy, cardW, cardH, 18, act, "#ffe27a", true);
+
+        // Left white/gold circular icon medallion matching reference mockup
+        const medR = isVertical ? 26 : 33;
+        const mcx = cx + 18 + medR;
+        const mcy = cy + cardH / 2;
+        drawPosterMedallion(ctx, mcx, mcy, medR, p.id as MedallionKind);
+
+        const ix = mcx + medR + 16;
+        const iw = cx + cardW - ix - 16;
 
         ctx.textAlign = "left";
-        ctx.font = `700 15px "JetBrains Mono", monospace`;
-        ctx.fillStyle = p.accentHex;
-        ctx.fillText(`Program ${p.number}`, cx + 18, cy + 26);
+        ctx.font = `900 13px "JetBrains Mono", monospace`;
+        ctx.fillStyle = "#c8dcff";
+        ctx.fillText(`PILAR ${p.number}`, ix, cy + cardH * 0.24);
 
+        ctx.save();
+        ctx.shadowColor = "rgba(0,10,40,0.9)";
+        ctx.shadowBlur = 10;
         ctx.textAlign = "right";
-        ctx.fillStyle = "#ffffff";
-        ctx.fillText(`${p.kinerjaFinal.toFixed(2).replace(".", ",")}%`, cx + cardW - 18, cy + 26);
+        ctx.font = `italic 900 ${isVertical ? 24 : 34}px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillStyle = "#ffe27a";
+        ctx.fillText(`${p.kinerjaFinal.toFixed(2).replace(".", ",")}%`, cx + cardW - 16, cy + cardH * 0.26);
+        ctx.restore();
 
         ctx.textAlign = "left";
-        ctx.font = `800 25px "Plus Jakarta Sans", sans-serif`;
+        ctx.font = `italic 900 ${isVertical ? 17 : 22}px "Plus Jakarta Sans", sans-serif`;
         ctx.fillStyle = "#ffffff";
-        ctx.fillText(p.name, cx + 18, cy + 60, cardW - 36);
+        ctx.fillText(p.name.toUpperCase(), ix, cy + cardH * 0.50, iw);
 
-        ctx.font = `500 15px "DM Sans", sans-serif`;
-        ctx.fillStyle = "#e4e0d5";
-        const tagLines = wrapText(ctx, p.tagline, cardW - 36).slice(0, 2);
-        tagLines.forEach((tl, ti) => {
-          ctx.fillText(tl, cx + 18, cy + 88 + ti * 19);
-        });
-
-        const barY = cy + cardH - 36;
-        ctx.fillStyle = "rgba(245,243,238,0.12)";
-        roundRectPath(ctx, cx + 16, barY, cardW - 32, 8, 4);
+        const barY = cy + cardH * 0.65;
+        const barFrac = act ? p.kinerjaFinal / 100 : Math.min(p.kinerjaFinal, 38 + animT * 62) / 100;
+        ctx.fillStyle = "rgba(255,255,255,0.22)";
+        roundRectPath(ctx, ix, barY, iw, 11, 5.5);
         ctx.fill();
-        ctx.fillStyle = p.accentHex;
-        roundRectPath(
-          ctx,
-          cx + 16,
-          barY,
-          ((cardW - 32) * p.kinerjaFinal) / 100,
-          8,
-          4
-        );
+        const pBarGrad = ctx.createLinearGradient(ix, 0, ix + iw, 0);
+        pBarGrad.addColorStop(0, "#f5b800");
+        pBarGrad.addColorStop(1, "#fff6c2");
+        ctx.fillStyle = pBarGrad;
+        roundRectPath(ctx, ix, barY, iw * barFrac, 11, 5.5);
         ctx.fill();
 
-        ctx.font = `700 15px "JetBrains Mono", monospace`;
-        ctx.fillStyle = "#f5f3ee";
-        ctx.fillText(p.anggaranFinalShort, cx + 18, cy + cardH - 14);
+        ctx.textAlign = "left";
+        ctx.font = `900 ${isVertical ? 16 : 20}px "JetBrains Mono", monospace`;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(p.anggaranFinalShort, ix, cy + cardH * 0.84);
       });
     }
 
-    // SCENE 05: TWO-STAGE GAUGE
+    // SCENE 05: REKONSILIASI FINAL — GAUGE ON RIGHT + 3 MEDALLION KPI CARDS
     else if (sc.kind === "summary-gauge") {
-      drawCoverImage(ctx, images.get(ASSETS.kantorHero), padX, bodyTop, bodyW, bodyH, {
-        alpha: 0.18,
-      });
       const novStart = cues.find((c) => c.id === "c5g-1")?.startRatio ?? 0.35;
       const finalStart = cues.find((c) => c.id === "c5g-2")?.startRatio ?? 0.52;
       const deltaStart = cues.find((c) => c.id === "c5g-3")?.startRatio ?? 0.74;
@@ -1046,598 +2284,576 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
             SUMMARY_METRICS.deltaRealisasiRp *
               easeOutCubic(Math.min(1, (progress - deltaStart) / 0.18));
 
-      const gCx = isVertical ? W / 2 : padX + bodyW * 0.22;
-      const gCy = isVertical ? bodyTop + 170 : bodyTop + bodyH * 0.5;
-      const gR = isVertical ? 115 : 132;
+      const leftW = isVertical ? bodyW : Math.round(bodyW * 0.58);
+      const hy = bodyTop + (isVertical ? 32 : 84);
+      drawGoldSwooshes(ctx, padX - 4, hy - 28, 0.82);
+
+      ctx.save();
+      ctx.shadowColor = "rgba(0,10,42,0.9)";
+      ctx.shadowBlur = 12;
+      ctx.textAlign = "left";
+      ctx.font = `italic 900 ${isVertical ? 34 : 46}px "Plus Jakarta Sans", sans-serif`;
+      const hg = ctx.createLinearGradient(0, hy - 24, 0, hy + 20);
+      hg.addColorStop(0, "#fff8d1");
+      hg.addColorStop(0.55, "#ffd24d");
+      hg.addColorStop(1, "#e6a200");
+      ctx.fillStyle = hg;
+      const r1 = "REKONSILIASI ";
+      ctx.fillText(r1, padX + 32, hy);
+      const r1W = ctx.measureText(r1).width;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText("FINAL", padX + 32 + r1W, hy, Math.max(60, leftW - r1W - 36));
+      ctx.font = `italic 900 ${isVertical ? 30 : 42}px "Plus Jakarta Sans", sans-serif`;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText("31 DESEMBER 2026", padX + 8, hy + (isVertical ? 40 : 52), leftW - 14);
+      ctx.restore();
+
+      const ulY = hy + (isVertical ? 68 : 84);
+      const ulGrad = ctx.createLinearGradient(padX + 10, 0, padX + leftW * 0.72, 0);
+      ulGrad.addColorStop(0, "#ffd24d");
+      ulGrad.addColorStop(1, "transparent");
+      ctx.fillStyle = ulGrad;
+      roundRectPath(ctx, padX + 10, ulY, leftW * 0.7, 6, 3);
+      ctx.fill();
+
+      drawPosterRibbon(ctx, padX + 6, ulY + 18, 42, "Realisasi Anggaran Enam Pilar Berdaya", leftW - 12);
+
+      // 3 Glossy top-medallion KPI cards strictly clear of right gauge (wider Card 1 for Rp 82.900.855.332)
+      const medR = 24;
+      const cGap = isVertical ? 10 : 14;
+      const availW = leftW - 4 - cGap * 2;
+      const unitW = availW / 3.45;
+      const cW1 = unitW * 1.45;
+      const cW2 = unitW;
+      const cW3 = unitW;
+      const cY = ulY + 86 + medR;
+      const cH = isVertical ? 116 : 156;
+      const cX1 = padX + 2;
+      const cX2 = cX1 + cW1 + cGap;
+      const cX3 = cX2 + cW2 + cGap;
+      const novRect: PointerRect = { x: cX2, y: cY, w: cW2, h: cH, align: "corner" };
+      const deltaRect: PointerRect = { x: cX3, y: cY, w: cW3, h: cH, align: "corner" };
+      targets.set("nov24", novRect);
+      targets.set("delta", deltaRect);
+
+      [
+        {
+          cx: cX1,
+          cw: cW1,
+          kind: "trend" as MedallionKind,
+          v: formatRupiahFull(rpVal),
+          l1: "Total Realisasi",
+          l2: "Enam Pilar",
+          col: "#ffe27a",
+          act: progress >= finalStart,
+          fontSz: isVertical ? 19 : 25,
+        },
+        {
+          cx: cX2,
+          cw: cW2,
+          kind: "wallet" as MedallionKind,
+          v: "Rp 51,41 M",
+          l1: "24 November 2026",
+          l2: "95,60%",
+          col: "#ffffff",
+          act: activeTarget === "nov24",
+          fontSz: isVertical ? 21 : 28,
+        },
+        {
+          cx: cX3,
+          cw: cW3,
+          kind: "up" as MedallionKind,
+          v: "+31,49 M",
+          l1: "Akselerasi Akhir",
+          l2: "+3,42 Poin",
+          col: "#ffe27a",
+          act: activeTarget === "delta",
+          fontSz: isVertical ? 21 : 28,
+        },
+      ].forEach((c) => {
+        drawVideotronCard(ctx, c.cx, cY, c.cw, cH, 18, c.act, "#ffe27a", true);
+        drawPosterMedallion(ctx, c.cx + c.cw / 2, cY, medR, c.kind);
+        ctx.textAlign = "center";
+        ctx.save();
+        ctx.shadowColor = "rgba(0,10,40,0.9)";
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = c.col;
+        drawFittedText(ctx, c.v, c.cx + c.cw / 2, cY + (isVertical ? 52 : 66), c.cw - 22, "italic 900", '"Plus Jakarta Sans", sans-serif', c.fontSz, 14);
+        ctx.restore();
+        ctx.fillStyle = "#ffffff";
+        drawFittedText(ctx, c.l1, c.cx + c.cw / 2, cY + (isVertical ? 82 : 108), c.cw - 16, "800", '"Plus Jakarta Sans", sans-serif', isVertical ? 12 : 14.5, 10);
+        ctx.fillStyle = "#ffe27a";
+        drawFittedText(ctx, c.l2, c.cx + c.cw / 2, cY + (isVertical ? 100 : 130), c.cw - 16, "900", '"Plus Jakarta Sans", sans-serif', isVertical ? 12 : 14.5, 10);
+      });
+
+      // Right enlarged luminous golden circular gauge
+      const gCx = isVertical ? W / 2 : padX + bodyW * 0.8;
+      const gCy = isVertical ? cY + cH + 150 : bodyTop + bodyH * 0.5;
+      const gR = isVertical ? 112 : 158;
       const isFinalLit = progress >= finalStart;
       targets.set("final", { x: gCx - gR, y: gCy - gR, w: gR * 2, h: gR * 2, align: "center" });
 
-      // Multi-layered radiant golden backlight aura
       const pulse = 0.5 + 0.5 * Math.sin(elapsedSec * 3.1);
-      const auraR = gR * (isFinalLit ? 1.85 + pulse * 0.14 : 1.45);
+      const auraR = gR * (isFinalLit ? 1.85 + pulse * 0.12 : 1.45);
       const gAura = ctx.createRadialGradient(gCx, gCy, gR * 0.25, gCx, gCy, auraR);
-      if (isFinalLit) {
-        gAura.addColorStop(0, `rgba(255, 236, 160, ${0.42 + pulse * 0.12})`);
-        gAura.addColorStop(0.45, `rgba(240, 200, 105, ${0.24 + pulse * 0.08})`);
-        gAura.addColorStop(0.75, "rgba(212, 166, 74, 0.08)");
-        gAura.addColorStop(1, "rgba(212, 166, 74, 0)");
-      } else {
-        gAura.addColorStop(0, "rgba(240, 200, 105, 0.18)");
-        gAura.addColorStop(0.65, "rgba(212, 166, 74, 0.05)");
-        gAura.addColorStop(1, "rgba(212, 166, 74, 0)");
-      }
+      gAura.addColorStop(0, isFinalLit ? "rgba(255,226,122,0.48)" : "rgba(255,210,77,0.22)");
+      gAura.addColorStop(0.55, "rgba(255,210,77,0.14)");
+      gAura.addColorStop(1, "rgba(255,210,77,0)");
       ctx.fillStyle = gAura;
       ctx.beginPath();
       ctx.arc(gCx, gCy, auraR, 0, Math.PI * 2);
       ctx.fill();
 
-      // Rotating golden light rays behind the achievement circle
-      if (isFinalLit) {
-        ctx.save();
-        ctx.translate(gCx, gCy);
-        ctx.rotate(elapsedSec * 0.55);
-        for (let ray = 0; ray < 2; ray++) {
-          ctx.rotate(Math.PI);
-          const cone = ctx.createLinearGradient(0, -gR * 1.45, 0, 0);
-          cone.addColorStop(0, "rgba(255, 244, 196, 0)");
-          cone.addColorStop(1, `rgba(255, 236, 160, ${0.14 + pulse * 0.08})`);
-          ctx.fillStyle = cone;
-          ctx.beginPath();
-          ctx.moveTo(0, 0);
-          ctx.arc(0, 0, gR * 1.48, -Math.PI * 0.62, -Math.PI * 0.38);
-          ctx.closePath();
-          ctx.fill();
-        }
-        ctx.restore();
-
-        // Expanding golden celebration pulse ring
-        const expPhase = (elapsedSec * 0.65) % 1;
-        ctx.strokeStyle = `rgba(255, 236, 168, ${(1 - expPhase) * 0.65})`;
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(gCx, gCy, gR * (0.98 + expPhase * 0.32), 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      // Dashed crosshair outer halo ring
-      ctx.save();
-      ctx.setLineDash([4, 8]);
-      ctx.strokeStyle = isFinalLit ? "rgba(255,232,148,0.48)" : "rgba(212,166,74,0.2)";
-      ctx.lineWidth = isFinalLit ? 1.5 : 1;
-      ctx.beginPath();
-      ctx.arc(gCx, gCy, gR + 22, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-
-      // Track circle
-      ctx.fillStyle = isFinalLit ? "rgba(18,15,8,0.68)" : "rgba(8,8,10,0.58)";
+      const ringW = isVertical ? 26 : 34;
+      ctx.fillStyle = "rgba(3,22,68,0.9)";
       ctx.beginPath();
       ctx.arc(gCx, gCy, gR, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = "rgba(245,243,238,0.14)";
-      ctx.lineWidth = 18;
+      ctx.strokeStyle = "rgba(255,240,180,0.28)";
+      ctx.lineWidth = ringW;
       ctx.stroke();
 
-      // Luminous golden arc with outer glow blur
+      // Metallic outer/inner bevel rims
+      ctx.strokeStyle = "rgba(255,242,186,0.68)";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(gCx, gCy, gR + ringW * 0.54, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(255,226,122,0.45)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(gCx, gCy, gR - ringW * 0.54, 0, Math.PI * 2);
+      ctx.stroke();
+
       const startAng = -Math.PI / 2;
       const endAng = startAng + (gaugeVal / 100) * Math.PI * 2;
       ctx.save();
-      ctx.shadowColor = isFinalLit ? "#ffe07a" : "#f0c869";
-      ctx.shadowBlur = isFinalLit ? 32 : 14;
+      ctx.shadowColor = isFinalLit ? "#ffe27a" : "#f5c23b";
+      ctx.shadowBlur = isFinalLit ? 38 : 18;
       const arcGrad = ctx.createLinearGradient(gCx - gR, gCy - gR, gCx + gR, gCy + gR);
       arcGrad.addColorStop(0, "#fff8d6");
-      arcGrad.addColorStop(0.45, "#f0c869");
-      arcGrad.addColorStop(1, "#b88424");
+      arcGrad.addColorStop(0.45, "#ffd24d");
+      arcGrad.addColorStop(1, "#d99416");
       ctx.strokeStyle = arcGrad;
-      ctx.lineWidth = 18;
+      ctx.lineWidth = ringW;
       ctx.lineCap = "round";
       ctx.beginPath();
       ctx.arc(gCx, gCy, gR, startAng, endAng);
       ctx.stroke();
       ctx.restore();
 
-      // Bright comet spark tip bead
-      if (gaugeVal > 2) {
-        const tipX = gCx + gR * Math.cos(endAng);
-        const tipY = gCy + gR * Math.sin(endAng);
-        const sparkR = isFinalLit ? 26 : 16;
-        const spark = ctx.createRadialGradient(tipX, tipY, 1, tipX, tipY, sparkR);
-        spark.addColorStop(0, "#ffffff");
-        spark.addColorStop(0.42, "#fff0b3");
-        spark.addColorStop(1, "rgba(240,200,105,0)");
-        ctx.fillStyle = spark;
-        ctx.beginPath();
-        ctx.arc(tipX, tipY, sparkR, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = "#ffffff";
-        ctx.beginPath();
-        ctx.arc(tipX, tipY, isFinalLit ? 4.5 : 3, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Nov 24 reference tick marker (95,60%)
       const novAng = -Math.PI / 2 + (SUMMARY_METRICS.efektivitasNov24 / 100) * Math.PI * 2;
-      ctx.strokeStyle = "#fb7185";
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 4;
       ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.moveTo(gCx + (gR - 14) * Math.cos(novAng), gCy + (gR - 14) * Math.sin(novAng));
-      ctx.lineTo(gCx + (gR + 14) * Math.cos(novAng), gCy + (gR + 14) * Math.sin(novAng));
+      ctx.moveTo(gCx + (gR - ringW * 0.65) * Math.cos(novAng), gCy + (gR - ringW * 0.65) * Math.sin(novAng));
+      ctx.lineTo(gCx + (gR + ringW * 0.65) * Math.cos(novAng), gCy + (gR + ringW * 0.65) * Math.sin(novAng));
       ctx.stroke();
 
-      // Glowing center readout
-      ctx.save();
       ctx.textAlign = "center";
-      ctx.shadowColor = isFinalLit ? "rgba(255,224,122,0.85)" : "rgba(212,166,74,0.35)";
-      ctx.shadowBlur = isFinalLit ? 20 : 8;
-      ctx.font = `800 ${isVertical ? 46 : 52}px "JetBrains Mono", monospace`;
-      ctx.fillStyle = isFinalLit ? "#fff4c2" : "#f2cf78";
+      ctx.save();
+      ctx.shadowColor = "rgba(0,10,40,0.9)";
+      ctx.shadowBlur = 12;
+      ctx.font = `italic 900 ${isVertical ? 42 : 58}px "Plus Jakarta Sans", sans-serif`;
+      ctx.fillStyle = isFinalLit ? "#fff4c2" : "#ffffff";
       ctx.fillText(`${gaugeVal.toFixed(2).replace(".", ",")}%`, gCx, gCy - 8);
       ctx.restore();
-      ctx.textAlign = "center";
-      ctx.font = `700 16px "DM Sans", sans-serif`;
-      ctx.fillStyle = isFinalLit ? "#fff4c8" : "#f1ede2";
+      ctx.font = `900 ${isVertical ? 15 : 19}px "Plus Jakarta Sans", sans-serif`;
+      ctx.fillStyle = "#ffe27a";
       ctx.fillText(
-        progress < novStart
-          ? "Basis Tahun 2025"
-          : progress < finalStart
-            ? "Snapshot 24 Nov 2026"
-            : "Prestasi Final 31 Des",
+        progress < novStart ? "BASIS 2025" : progress < finalStart ? "24 NOV 2026" : "CAPAIAN FINAL",
         gCx,
-        gCy + 34
+        gCy + 38
       );
-      ctx.font = `600 15.5px "DM Sans", sans-serif`;
-      ctx.fillStyle = "#f1ede2";
-      ctx.fillText("Rata-rata 6 Pilar Berdaya", gCx, gCy + 58);
-
-      const rx = isVertical ? padX : padX + bodyW * 0.44;
-      const rw = isVertical ? bodyW : bodyW * 0.54;
-      const ry = isVertical ? bodyTop + 340 : bodyTop + bodyH * 0.22;
-
-      ctx.textAlign = "left";
-      ctx.font = `700 16px "DM Sans", sans-serif`;
-      ctx.fillStyle = "#f0c869";
-      ctx.fillText("Rekonsiliasi Resmi · Per 31 Desember 2026", rx, ry);
-      ctx.font = `800 ${isVertical ? 30 : 38}px "Plus Jakarta Sans", sans-serif`;
-      ctx.fillStyle = "#ffffff";
-      ctx.fillText("Realisasi Anggaran 6 Pilar", rx, ry + 36);
-
-      ctx.fillStyle = "rgba(24,22,18,0.94)";
-      roundRectPath(ctx, rx, ry + 60, rw, 130, 12);
-      ctx.fill();
-      ctx.strokeStyle = activeTarget === "delta" || isFinalLit ? "#f0c869" : "rgba(212,166,74,0.5)";
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      ctx.font = `800 ${isVertical ? 34 : 42}px "JetBrains Mono", monospace`;
-      ctx.fillStyle = "#f4cf72";
-      ctx.fillText(formatRupiahFull(rpVal), rx + 20, ry + 110, rw - 40);
-
-      const barW = rw - 40;
-      ctx.fillStyle = "rgba(245,243,238,0.12)";
-      roundRectPath(ctx, rx + 20, ry + 144, barW, 14, 7);
-      ctx.fill();
-      ctx.fillStyle = progress < deltaStart ? "#fb7185" : "#f0c869";
-      roundRectPath(
-        ctx,
-        rx + 20,
-        ry + 144,
-        (barW * rpVal) / SUMMARY_METRICS.realisasiFinalRp,
-        14,
-        7
-      );
-      ctx.fill();
-      // White marker line at Nov 24 position (62.01%)
-      ctx.fillStyle = "rgba(255,255,255,0.9)";
-      ctx.fillRect(rx + 20 + barW * 0.6201, ry + 141, 2.5, 20);
-
-      const cW = (rw - 16) / 2;
-      const novRect: PointerRect = { x: rx, y: ry + 208, w: cW, h: 90, align: "corner" };
-      const deltaRect: PointerRect = { x: rx + cW + 16, y: ry + 208, w: cW, h: 90, align: "corner" };
-      targets.set("nov24", novRect);
-      targets.set("delta", deltaRect);
-
-      [
-        { r: novRect, t: "Snapshot 24 Nov", v: "Rp 51,41 M", s: "95,60%", col: "#fb7185", k: "nov24" },
-        { r: deltaRect, t: "Akselerasi Akhir Tahun", v: "+Rp 31,49 M", s: "+3,42 poin", col: "#10b981", k: "delta" },
-      ].forEach((c) => {
-        ctx.fillStyle = activeTarget === c.k ? "rgba(30,30,40,0.96)" : "rgba(16,16,21,0.82)";
-        roundRectPath(ctx, c.r.x, c.r.y, c.r.w, c.r.h, 10);
-        ctx.fill();
-        ctx.strokeStyle = activeTarget === c.k ? c.col : "rgba(245,243,238,0.14)";
-        ctx.lineWidth = activeTarget === c.k ? 2.5 : 1;
-        ctx.stroke();
-        ctx.font = `600 14.5px "DM Sans", sans-serif`;
-        ctx.fillStyle = "#e4e0d5";
-        ctx.fillText(c.t, c.r.x + 14, c.r.y + 22);
-        ctx.font = `800 26px "JetBrains Mono", monospace`;
-        ctx.fillStyle = c.col;
-        ctx.fillText(c.v, c.r.x + 14, c.r.y + 51);
-        ctx.font = `700 14.5px "JetBrains Mono", monospace`;
-        ctx.fillStyle = "#ffffff";
-        ctx.fillText(c.s, c.r.x + 14, c.r.y + 76);
-      });
     }
 
-    // SCENES 06–11: PILLAR DETAIL
+    // SCENES 06–11: PILLAR DETAIL — MIRRORS "BERDAYA BANTU" MOCKUP (LEFT 3 CARDS, RIGHT CURVED PHOTO)
     else if (sc.kind === "pillar-detail") {
       const pillar = getPillarById(sc.pillarId);
       if (pillar) {
-        const photoRect: PointerRect = isVertical
-          ? { x: padX, y: bodyTop, w: bodyW, h: bodyH * 0.36, align: "corner" }
-          : { x: padX, y: bodyTop, w: bodyW * 0.46, h: bodyH, align: "corner" };
-        targets.set("intervensi", photoRect);
-
-        const dockH = isVertical ? 108 : 186;
-        const imgBoxH = Math.max(140, photoRect.h - dockH);
-
-        // Card background + clip
-        ctx.save();
-        roundRectPath(ctx, photoRect.x, photoRect.y, photoRect.w, photoRect.h, 14);
-        ctx.clip();
-        ctx.fillStyle = "#0d0d12";
-        ctx.fillRect(photoRect.x, photoRect.y, photoRect.w, photoRect.h);
-
-        // Upper crisp landscape photo box (zero faces covered & edge IG arrow trimmed cleanly!)
-        const pImg = images.get(pillar.photo);
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(photoRect.x, photoRect.y, photoRect.w, imgBoxH);
-        ctx.clip();
-        ctx.fillStyle = "#09090d";
-        ctx.fillRect(photoRect.x, photoRect.y, photoRect.w, imgBoxH);
-        // Normalized photo draw: blurred ambient backdrop + contain for wide photos or clean face-safe cover crop
-        if (pImg && pImg.complete && pImg.naturalWidth > 0) {
-          const keepRatio = pillar.photoCropRightPct
-            ? (100 - pillar.photoCropRightPct) / 100
-            : 1;
-          const sw = pImg.naturalWidth * keepRatio;
-          const sh = pImg.naturalHeight;
-          const srcRatio = sw / sh;
-          const boxRatio = photoRect.w / imgBoxH;
-
-          // Subtle ambient backdrop so wide photos have zero stark black bars
-          ctx.save();
-          ctx.globalAlpha = 0.28;
-          ctx.filter = "blur(14px)";
-          const bgScale = Math.max(photoRect.w / pImg.naturalWidth, imgBoxH / pImg.naturalHeight) * 1.1;
-          const bw = pImg.naturalWidth * bgScale;
-          const bh = pImg.naturalHeight * bgScale;
-          ctx.drawImage(
-            pImg,
-            photoRect.x + (photoRect.w - bw) / 2,
-            photoRect.y + (imgBoxH - bh) / 2,
-            bw,
-            bh
-          );
-          ctx.restore();
-
-          const useContain = pillar.photoFit === "contain";
-          let dw = photoRect.w;
-          let dh = imgBoxH;
-          if (useContain) {
-            if (srcRatio > boxRatio) {
-              dw = photoRect.w;
-              dh = dw / srcRatio;
-            } else {
-              dh = imgBoxH;
-              dw = dh * srcRatio;
-            }
-          } else {
-            if (srcRatio > boxRatio) {
-              dh = imgBoxH;
-              dw = dh * srcRatio;
-            } else {
-              dw = photoRect.w;
-              dh = dw / srcRatio;
-            }
-          }
-          const dx = photoRect.x + (photoRect.w - dw) / 2;
-          const focusY = pillar.id === "tahan" ? 0.35 : useContain ? 0.5 : 0.18;
-          const dy = photoRect.y + (imgBoxH - dh) * focusY;
-          ctx.drawImage(pImg, 0, 0, sw, sh, dx, dy, dw, dh);
-        }
-        const pgFade = ctx.createLinearGradient(0, photoRect.y + imgBoxH - 36, 0, photoRect.y + imgBoxH);
-        pgFade.addColorStop(0, "rgba(13,13,18,0)");
-        pgFade.addColorStop(1, "rgba(13,13,18,1)");
-        ctx.fillStyle = pgFade;
-        ctx.fillRect(photoRect.x, photoRect.y + imgBoxH - 36, photoRect.w, 36);
-        ctx.restore();
-
-        // Dedicated spotlight & caption dock BELOW the photo (never covers any face)
-        const dockY = photoRect.y + imgBoxH;
-        ctx.fillStyle = "#0d0d12";
-        ctx.fillRect(photoRect.x, dockY, photoRect.w, dockH);
-        ctx.strokeStyle = "rgba(245,243,238,0.10)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(photoRect.x, dockY);
-        ctx.lineTo(photoRect.x + photoRect.w, dockY);
-        ctx.stroke();
+        const gap = isVertical ? 14 : 22;
+        const leftW = isVertical ? bodyW : Math.round((bodyW - gap) * 0.51);
+        const rx = isVertical ? padX : padX + leftW + gap;
+        const rw = isVertical ? bodyW : bodyW - leftW - gap;
 
         const activeActIdx = activeTarget.startsWith("act-")
           ? parseInt(activeTarget.replace("act-", ""), 10)
           : -1;
         const activeAct = activeActIdx >= 0 ? pillar.activities[activeActIdx] : null;
 
-        let captionTopY = dockY + 20;
-        if (!isVertical) {
-          const bx = photoRect.x + 12;
-          const by = dockY + 10;
-          const bw = photoRect.w - 24;
-          const bh = 88;
-          ctx.fillStyle = activeTarget === "intervensi" || activeAct ? "#13131c" : "#101016";
-          roundRectPath(ctx, bx, by, bw, bh, 9);
-          ctx.fill();
-          ctx.strokeStyle =
-            activeTarget === "intervensi" || activeAct
-              ? pillar.accentHex
-              : "rgba(245,243,238,0.12)";
-          ctx.lineWidth = activeTarget === "intervensi" || activeAct ? 1.8 : 1;
-          ctx.stroke();
-
-          ctx.textAlign = "left";
-          ctx.font = `800 14px "JetBrains Mono", monospace`;
-          ctx.fillStyle = pillar.accentHex;
-          ctx.fillText(
-            activeAct ? `POIN ${activeAct.no} DISOROT` : `INTERVENSI ${pillar.name.toUpperCase()}`,
-            bx + 12,
-            by + 20
-          );
-          if (activeAct) {
-            ctx.textAlign = "right";
-            ctx.font = `700 14px "JetBrains Mono", monospace`;
-            ctx.fillStyle = "#f4cf72";
-            ctx.fillText(activeAct.budgetFormatted, bx + bw - 12, by + 20);
-          }
-
-          ctx.textAlign = "left";
-          ctx.font = `800 18px "Plus Jakarta Sans", sans-serif`;
-          ctx.fillStyle = "#ffffff";
-          const spotTitle = activeAct ? activeAct.title : pillar.tagline;
-          const spotLine = wrapText(ctx, spotTitle, bw - 24)[0] ?? spotTitle;
-          ctx.fillText(spotLine, bx + 12, by + 46);
-
-          if (activeAct) {
-            const barY = by + 69;
-            ctx.font = `700 13.5px "JetBrains Mono", monospace`;
-            const volStr = activeAct.volume;
-            const volW = ctx.measureText(volStr).width;
-            const trackW = Math.max(50, bw - 22 - volW - 10);
-            const pct = Math.max(
-              0.08,
-              Math.min(1, activeAct.budgetRp / Math.max(1, pillar.anggaranFinalRp))
-            );
-            ctx.fillStyle = "rgba(245,243,238,0.16)";
-            roundRectPath(ctx, bx + 11, barY - 3, trackW, 5, 3);
-            ctx.fill();
-            ctx.fillStyle = pillar.accentHex;
-            roundRectPath(ctx, bx + 11, barY - 3, trackW * pct, 5, 3);
-            ctx.fill();
-            ctx.textAlign = "right";
-            ctx.fillStyle = "#e4e0d5";
-            ctx.fillText(volStr, bx + bw - 11, barY + 1);
-          } else {
-            ctx.font = `600 14px "DM Sans", sans-serif`;
-            ctx.fillStyle = "#f1ede2";
-            const tagLine = wrapText(ctx, pillar.focusTags.join(" · "), bw - 24)[0] ?? "";
-            ctx.fillText(tagLine, bx + 12, by + 70);
-          }
-          captionTopY = by + bh + 18;
-        }
-
+        // Left column: Moderate title + ribbon + 3 top-medallion cards + clean spotlight bar
+        const hy = bodyTop + 26;
+        drawGoldSwooshes(ctx, padX - 4, hy - 22, 0.78);
+        ctx.save();
+        ctx.shadowColor = "rgba(0,10,42,0.9)";
+        ctx.shadowBlur = 12;
         ctx.textAlign = "left";
-        ctx.font = `700 14px "JetBrains Mono", monospace`;
-        ctx.fillStyle = pillar.accentHex;
-        ctx.fillText(
-          `Pilar ${pillar.number} / 06 · ${pillar.opd.slice(0, 3).join(", ")}`,
-          photoRect.x + 14,
-          captionTopY + 2
-        );
-        ctx.font = `600 15px "DM Sans", sans-serif`;
+        ctx.font = `italic 900 ${isVertical ? 32 : 42}px "Plus Jakarta Sans", sans-serif`;
+        const hg = ctx.createLinearGradient(0, hy - 20, 0, hy + 20);
+        hg.addColorStop(0, "#fff8d1");
+        hg.addColorStop(0.55, "#ffd24d");
+        hg.addColorStop(1, "#e6a200");
+        ctx.fillStyle = hg;
+        ctx.fillText(pillar.name.toUpperCase(), padX + 30, hy, leftW - 56);
+        ctx.font = `italic 900 ${isVertical ? 26 : 35}px "Plus Jakarta Sans", sans-serif`;
         ctx.fillStyle = "#ffffff";
-        const captionLines = wrapText(ctx, pillar.photoCaption, photoRect.w - 28).slice(0, 2);
-        captionLines.forEach((cl, ci) => {
-          ctx.fillText(cl, photoRect.x + 14, captionTopY + 24 + ci * 19);
-        });
+        ctx.fillText("KOTA BANJAR", padX + 8, hy + (isVertical ? 36 : 44), leftW - 36);
         ctx.restore();
 
-        // Outer border highlight
-        ctx.strokeStyle = activeTarget === "intervensi" ? pillar.accentHex : "rgba(245,243,238,0.18)";
-        ctx.lineWidth = activeTarget === "intervensi" ? 3 : 1;
-        roundRectPath(ctx, photoRect.x, photoRect.y, photoRect.w, photoRect.h, 14);
-        ctx.stroke();
-
-        // Right panel (explicitly lock left alignment & width bound so title never shifts left over photo)
-        const rx = isVertical ? padX : photoRect.x + photoRect.w + 26;
-        const rw = isVertical ? bodyW : W - padX - rx;
-        const ry = isVertical ? photoRect.y + photoRect.h + 18 : bodyTop + 4;
-        ctx.textAlign = "left";
-        ctx.textBaseline = "middle";
-
-        ctx.font = `700 15.5px "DM Sans", sans-serif`;
-        ctx.fillStyle = pillar.accentHex;
-        ctx.fillText(
-          `Program Berdaya 2026 · Serapan ${pillar.realisasiPersenFinal.toFixed(2).replace(".", ",")}%`,
-          rx,
-          ry + 12,
-          rw
-        );
-        ctx.font = `800 ${isVertical ? 32 : 42}px "Plus Jakarta Sans", sans-serif`;
-        ctx.fillStyle = "#ffffff";
-        ctx.fillText(pillar.name, rx, ry + 48, Math.max(120, rw - 165));
-
-        ctx.textAlign = "right";
-        ctx.font = `800 25px "JetBrains Mono", monospace`;
-        ctx.fillStyle = "#f4cf72";
-        ctx.fillText(pillar.anggaranFinalShort, rx + rw, ry + 48);
-
-        // KPI bar
-        const kpiRect: PointerRect = { x: rx, y: ry + 72, w: rw, h: 78, align: "left-badge" };
-        targets.set("kpi", kpiRect);
-        ctx.fillStyle = activeTarget === "kpi" ? "rgba(26,26,36,0.96)" : "rgba(16,16,21,0.85)";
-        roundRectPath(ctx, kpiRect.x, kpiRect.y, kpiRect.w, kpiRect.h, 10);
+        const ulY = hy + (isVertical ? 60 : 72);
+        const pUl = ctx.createLinearGradient(padX + 10, 0, padX + leftW * 0.6, 0);
+        pUl.addColorStop(0, "#ffd24d");
+        pUl.addColorStop(1, "transparent");
+        ctx.fillStyle = pUl;
+        roundRectPath(ctx, padX + 10, ulY, leftW * 0.58, 5, 2.5);
         ctx.fill();
-        ctx.strokeStyle = activeTarget === "kpi" ? "#f0c869" : "rgba(245,243,238,0.12)";
-        ctx.lineWidth = activeTarget === "kpi" ? 2.5 : 1;
-        ctx.stroke();
 
-        ctx.textAlign = "left";
-        ctx.font = `700 15.5px "DM Sans", sans-serif`;
-        ctx.fillStyle = "#e4e0d5";
-        ctx.fillText("Capaian Kinerja 31 Des 2026", kpiRect.x + 16, kpiRect.y + 24);
-        ctx.textAlign = "right";
-        ctx.font = `800 28px "JetBrains Mono", monospace`;
-        ctx.fillStyle = pillar.accentHex;
-        ctx.fillText(
-          `${(pillar.kinerjaFinal * easeOutCubic(Math.min(1, progress * 1.65))).toFixed(2).replace(".", ",")}%`,
-          kpiRect.x + kpiRect.w - 16,
-          kpiRect.y + 26
-        );
-        const kbW = kpiRect.w - 32;
-        ctx.fillStyle = "rgba(245,243,238,0.12)";
-        roundRectPath(ctx, kpiRect.x + 16, kpiRect.y + 44, kbW, 12, 6);
-        ctx.fill();
-        ctx.fillStyle = pillar.accentHex;
-        roundRectPath(
+        drawPosterRibbon(
           ctx,
-          kpiRect.x + 16,
-          kpiRect.y + 44,
-          (kbW * pillar.kinerjaFinal * easeOutCubic(Math.min(1, progress * 1.65))) / 100,
-          12,
-          6
-        );
-        ctx.fill();
-        // Red Nov 24 reference tick marker matching live CinemaStage 1:1
-        ctx.fillStyle = "#fb7185";
-        ctx.fillRect(
-          kpiRect.x + 16 + (kbW * pillar.kinerjaNov24) / 100 - 1,
-          kpiRect.y + 42,
-          2.5,
-          16
-        );
-        ctx.textAlign = "left";
-        ctx.font = `700 14.5px "JetBrains Mono", monospace`;
-        ctx.fillStyle = "#f1ede2";
-        ctx.fillText(`Tepat: ${pillar.anggaranFinalFormatted}`, kpiRect.x + 16, kpiRect.y + 68);
-        ctx.textAlign = "right";
-        ctx.fillStyle = "#fb7185";
-        ctx.fillText(
-          `24 Nov: ${pillar.kinerjaNov24.toFixed(2).replace(".", ",")}% · ${pillar.anggaranNov24Short}`,
-          kpiRect.x + kpiRect.w - 16,
-          kpiRect.y + 68
+          padX + 6,
+          ulY + 14,
+          40,
+          activeAct ? `Program Utama ${activeAct.no} · ${pillar.name}` : `Pilar ${pillar.number} · ${pillar.tagline}`,
+          leftW - 10
         );
 
-        // Activity grid (all 6 or 8 activities) with bold numbered badge pills + wrapped titles
-        const actTop = kpiRect.y + kpiRect.h + 14;
-        const rows = Math.ceil(pillar.activities.length / 2);
-        const gap = 8;
-        const aw = (rw - gap) / 2;
-        const ah = Math.min(78, (bodyTop + bodyH - actTop - 18 - gap * (rows - 1)) / rows);
-        pillar.activities.forEach((act, idx) => {
-          const ax = rx + (idx % 2) * (aw + gap);
-          const ay = actTop + Math.floor(idx / 2) * (ah + gap);
-          const key = `act-${idx}`;
-          const spot = activeTarget === key;
-          // Aim laser pointer directly at the glowing numbered badge pill
-          targets.set(key, { x: ax, y: ay, w: aw, h: ah, align: "corner" });
+        const kGap = 14;
+        const kAvailW = leftW - 4 - kGap * 2;
+        const kWeights = activeAct ? [1.06, 0.86, 1.48] : [1, 1, 1];
+        const kSum = kWeights[0] + kWeights[1] + kWeights[2];
+        const kw1 = (kAvailW * kWeights[0]) / kSum;
+        const kw2 = (kAvailW * kWeights[1]) / kSum;
+        const kw3 = (kAvailW * kWeights[2]) / kSum;
+        const medR = 23;
+        const ky = ulY + 72 + medR;
+        const kh = isVertical ? 104 : 136;
+        targets.set("kpi", { x: padX, y: ky, w: leftW, h: kh, align: "left-badge" });
 
-          ctx.fillStyle = spot ? "rgba(34,34,48,0.98)" : "rgba(16,16,20,0.74)";
-          roundRectPath(ctx, ax, ay, aw, ah, 8);
-          ctx.fill();
-          ctx.strokeStyle = spot ? pillar.accentHex : "rgba(245,243,238,0.1)";
-          ctx.lineWidth = spot ? 2.5 : 1;
-          ctx.stroke();
-
-          // Bold numbered badge pill (1..8)
-          const badgeSize = 24;
-          const bx = ax + 7;
-          const by = ay + 7;
-          ctx.fillStyle = spot ? pillar.accentHex : "rgba(245,243,238,0.22)";
-          roundRectPath(ctx, bx, by, badgeSize, badgeSize, 5);
-          ctx.fill();
+        const kVal = pillar.kinerjaFinal * easeOutCubic(Math.min(1, progress * 1.65));
+        [
+          {
+            kx: padX + 2,
+            cw: kw1,
+            kind: "wallet" as MedallionKind,
+            val: pillar.anggaranFinalShort,
+            l1: "Total Realisasi",
+            l2: pillar.name,
+            col: "#ffffff",
+            act: activeTarget === "kpi",
+            maxSz: isVertical ? 22 : 29,
+          },
+          {
+            kx: padX + 2 + kw1 + kGap,
+            cw: kw2,
+            kind: "check" as MedallionKind,
+            val: `${kVal.toFixed(2).replace(".", ",")}%`,
+            l1: "Capaian Kinerja",
+            l2: "",
+            col: "#ffe27a",
+            act: activeTarget === "kpi",
+            maxSz: isVertical ? 24 : 31,
+          },
+          {
+            kx: padX + 2 + kw1 + kw2 + kGap * 2,
+            cw: kw3,
+            kind: "spark" as MedallionKind,
+            val: activeAct ? activeAct.budgetFormatted : `${pillar.activities.length}`,
+            l1: activeAct ? `Anggaran Poin ${activeAct.no}` : "Program Prioritas",
+            l2: activeAct ? activeAct.volume : pillar.shortName,
+            col: activeAct ? "#ffe27a" : "#ffffff",
+            act: Boolean(activeAct),
+            maxSz: activeAct ? (isVertical ? 19 : 24) : isVertical ? 24 : 31,
+          },
+        ].forEach((c) => {
+          drawVideotronCard(ctx, c.kx, ky, c.cw, kh, 16, c.act, "#ffe27a", true);
+          drawPosterMedallion(ctx, c.kx + c.cw / 2, ky, medR, c.kind);
           ctx.textAlign = "center";
-          ctx.font = `800 14px "JetBrains Mono", monospace`;
-          ctx.fillStyle = spot ? "#08080a" : "#ffffff";
-          ctx.fillText(String(act.no), bx + badgeSize / 2, by + badgeSize / 2 + 0.5);
-
-          // Wrapped crisp title next to badge (larger bold roadside TV typography)
-          ctx.textAlign = "left";
-          ctx.font = `700 14.5px "DM Sans", sans-serif`;
-          ctx.fillStyle = spot ? "#ffffff" : "#f5f3ee";
-          const titleLines = wrapText(ctx, act.title, aw - 45).slice(0, 2);
-          titleLines.forEach((tl, ti) => {
-            ctx.fillText(tl, bx + badgeSize + 6, ay + 16 + ti * 17);
-          });
-
-          ctx.font = `700 12.8px "JetBrains Mono", monospace`;
-          ctx.textAlign = "right";
+          ctx.save();
+          ctx.shadowColor = "rgba(0,10,40,0.9)";
+          ctx.shadowBlur = 10;
+          ctx.fillStyle = c.col;
+          drawFittedText(
+            ctx,
+            c.val,
+            c.kx + c.cw / 2,
+            ky + (isVertical ? 46 : 58),
+            c.cw - 24,
+            "italic 900",
+            '"Plus Jakarta Sans", sans-serif',
+            c.maxSz,
+            13
+          );
+          ctx.restore();
           ctx.fillStyle = "#ffffff";
-          const budgetW = ctx.measureText(act.budgetFormatted).width;
-          ctx.fillText(act.budgetFormatted, ax + aw - 8, ay + ah - 11);
-
-          ctx.textAlign = "left";
-          ctx.fillStyle = spot ? pillar.accentHex : "#e4e0d5";
-          const maxVolW = Math.max(40, aw - 16 - budgetW - 8);
-          ctx.fillText(act.volume, ax + 8, ay + ah - 11, maxVolW);
+          drawFittedText(
+            ctx,
+            c.l1,
+            c.kx + c.cw / 2,
+            ky + kh - (c.l2 ? 36 : 22),
+            c.cw - 16,
+            "800",
+            '"Plus Jakarta Sans", sans-serif',
+            isVertical ? 12 : 14.5,
+            10
+          );
+          if (c.l2) {
+            ctx.fillStyle = "#ffe27a";
+            drawFittedText(
+              ctx,
+              c.l2,
+              c.kx + c.cw / 2,
+              ky + kh - 16,
+              c.cw - 16,
+              "900",
+              '"Plus Jakarta Sans", sans-serif',
+              isVertical ? 11.5 : 14,
+              9.5
+            );
+          }
         });
+
+        // Clean full-width Spotlight Banner + numbered selector pills below 3 KPI cards
+        const spotY = ky + kh + 16;
+        const spotH = Math.max(120, Math.min(165, bodyTop + bodyH - spotY - 6));
+        if (activeAct) {
+          targets.set(`act-${activeActIdx}`, { x: padX, y: spotY, w: leftW, h: spotH, align: "corner" });
+        }
+        drawVideotronCard(ctx, padX, spotY, leftW, spotH, 16, Boolean(activeAct), "#ffe27a", true);
+        ctx.textAlign = "left";
+        ctx.font = `900 ${isVertical ? 18 : 22}px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillStyle = "#ffffff";
+        const sLines = wrapText(ctx, activeAct ? activeAct.title : pillar.photoCaption, leftW - 36).slice(0, 2);
+        sLines.forEach((ln, li) => ctx.fillText(ln, padX + 18, spotY + 30 + li * 26));
+
+        ctx.font = `800 15px "JetBrains Mono", monospace`;
+        ctx.fillStyle = "#ffe27a";
+        ctx.fillText(
+          activeAct
+            ? `${activeAct.volume}  ·  ${activeAct.budgetFormatted}`
+            : `Sorotan ${pillar.activities.length} program prioritas`,
+          padX + 18,
+          spotY + spotH - 60,
+          leftW - 36
+        );
+
+        ctx.strokeStyle = "rgba(255,255,255,0.18)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(padX + 18, spotY + spotH - 44);
+        ctx.lineTo(padX + leftW - 18, spotY + spotH - 44);
+        ctx.stroke();
+
+        const pSize = 30;
+        const pGap = 8;
+        pillar.activities.forEach((act, idx) => {
+          const isSpot = activeTarget === `act-${idx}`;
+          const px = padX + 18 + idx * (pSize + pGap);
+          ctx.fillStyle = isSpot ? "#ffd24d" : "rgba(6,36,99,0.92)";
+          roundRectPath(ctx, px, spotY + spotH - 36, pSize, pSize - 2, 14);
+          ctx.fill();
+          ctx.strokeStyle = isSpot ? "#ffffff" : "rgba(255,210,77,0.65)";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.textAlign = "center";
+          ctx.font = `900 14px "JetBrains Mono", monospace`;
+          ctx.fillStyle = isSpot ? "#041a4d" : "#ffffff";
+          ctx.fillText(String(act.no), px + pSize / 2, spotY + spotH - 22);
+        });
+
+        // Right column: Uncropped framed card for contain-fit pillars (Didik & Bantu) so Pak Wakil Wali Kota is 100% visible!
+        const photoRect: PointerRect = isVertical
+          ? { x: padX, y: spotY + spotH + 14, w: bodyW, h: Math.max(180, bodyTop + bodyH - (spotY + spotH + 14)), align: "corner" }
+          : { x: rx, y: bodyTop + 4, w: rw, h: bodyH - 8, align: "corner" };
+        targets.set("intervensi", photoRect);
+
+        if (isVertical) {
+          const boxH = Math.min(photoRect.h - 24, Math.round((photoRect.w * 3) / 4));
+          const boxW = Math.min(photoRect.w - 4, Math.round((boxH * 4) / 3));
+          const boxX = photoRect.x + Math.round((photoRect.w - boxW) / 2);
+          const boxY = photoRect.y + Math.round((photoRect.h - boxH) / 2) + 8;
+
+          ctx.save();
+          roundRectPath(ctx, boxX, boxY, boxW, boxH, 18);
+          ctx.fillStyle = "#041d58";
+          ctx.fill();
+          ctx.clip();
+
+          const pImg = images.get(pillar.photo);
+          if (pImg && pImg.complete && pImg.naturalWidth > 0) {
+            const keepRatio = pillar.photoCropRightPct ? (100 - pillar.photoCropRightPct) / 100 : 1;
+            const sw = pImg.naturalWidth * keepRatio;
+            const sh = pImg.naturalHeight;
+            const srcRatio = sw / sh;
+            const innerX = boxX + 6;
+            const innerY = boxY + 6;
+            const innerW = boxW - 12;
+            const innerH = boxH - 12;
+            const innerRatio = innerW / innerH;
+
+            ctx.save();
+            ctx.globalAlpha = 0.42;
+            ctx.filter = "blur(18px) brightness(1.16)";
+            const bgScale = Math.max(boxW / pImg.naturalWidth, boxH / pImg.naturalHeight) * 1.1;
+            ctx.drawImage(
+              pImg,
+              boxX + (boxW - pImg.naturalWidth * bgScale) / 2,
+              boxY + (boxH - pImg.naturalHeight * bgScale) / 2,
+              pImg.naturalWidth * bgScale,
+              pImg.naturalHeight * bgScale
+            );
+            ctx.restore();
+
+            let dw = innerW;
+            let dh = innerH;
+            if (srcRatio > innerRatio) {
+              dw = innerW;
+              dh = dw / srcRatio;
+            } else {
+              dh = innerH;
+              dw = dh * srcRatio;
+            }
+            const dx = innerX + (innerW - dw) / 2;
+            const dy = innerY + (innerH - dh) / 2;
+            ctx.save();
+            ctx.filter = PHOTO_BRIGHT_FILTER;
+            ctx.drawImage(pImg, 0, 0, sw, sh, dx, dy, dw, dh);
+            ctx.filter = "none";
+            ctx.restore();
+          }
+          ctx.restore();
+
+          ctx.save();
+          ctx.strokeStyle = activeTarget === "intervensi" ? "#fff4b5" : "#ffd457";
+          ctx.lineWidth = activeTarget === "intervensi" ? 4.5 : 3.5;
+          roundRectPath(ctx, boxX, boxY, boxW, boxH, 18);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        const badgeText = `PILAR ${pillar.number} / 06`;
+        ctx.font = `900 15px "JetBrains Mono", monospace`;
+        const bPillW = ctx.measureText(badgeText).width + 26;
+        ctx.fillStyle = "#ffffff";
+        roundRectPath(ctx, photoRect.x + photoRect.w - bPillW - 4, photoRect.y + 8, bPillW, 32, 16);
+        ctx.fill();
+        ctx.strokeStyle = "#ffd24d";
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#062b75";
+        ctx.fillText(badgeText, photoRect.x + photoRect.w - bPillW / 2 - 4, photoRect.y + 24.5);
       }
     }
 
-    // SCENE 12: CLOSING
+    // SCENE 12: CLOSING — MATCHES OPENING MOCKUP WITH BRIGHT KANTOR CLOSING PANEL
     else if (sc.kind === "closing") {
-      drawCoverImage(ctx, images.get(ASSETS.kantorClosing), padX, bodyTop, bodyW, bodyH, {
-        zoom: kbZoom,
-        alpha: 0.42,
-      });
-      ctx.fillStyle = "rgba(8,8,10,0.74)";
-      ctx.fillRect(padX, bodyTop, bodyW, bodyH);
+      const gap = isVertical ? 14 : 20;
+      const leftW = isVertical ? bodyW : Math.round((bodyW - gap) * 0.57);
+      const rightX = isVertical ? padX : padX + leftW + gap;
+      const rightW = isVertical ? bodyW : bodyW - leftW - gap;
 
-      drawCrestBadge(ctx, images.get(ASSETS.lambangKota), W / 2 - 120, bodyTop + 42, 82, 94, 15, 8);
-      drawContainImage(ctx, images.get(ASSETS.logoBerdaya), W / 2 - 18, bodyTop + 50, 154, 78);
+      const headY = bodyTop + (isVertical ? 56 : 104);
+      const banjarSize = isVertical ? 40 : 48;
+      const masagiSize = isVertical ? 46 : 54;
+      targets.set("tagline", { x: padX, y: headY - 30, w: leftW, h: 120, align: "top" });
 
-      const tagRect: PointerRect = { x: W / 2 - 290, y: bodyTop + 160, w: 580, h: 105, align: "top" };
-      targets.set("tagline", tagRect);
-      ctx.textAlign = "center";
-      ctx.font = `800 ${isVertical ? 40 : 60}px "Plus Jakarta Sans", sans-serif`;
+      drawGoldSwooshes(ctx, padX - 4, headY - 30, isVertical ? 0.72 : 0.86);
+      ctx.save();
+      ctx.shadowColor = "rgba(0,10,42,0.92)";
+      ctx.shadowBlur = 14;
+      ctx.textAlign = "left";
+      ctx.font = `italic 900 ${banjarSize}px "Plus Jakarta Sans", sans-serif`;
+      const hx = padX + (isVertical ? 26 : 36);
       ctx.fillStyle = "#ffffff";
-      ctx.fillText("Banjar Berdaya,", W / 2, bodyTop + 196);
-      ctx.fillStyle = "#f4cf72";
-      ctx.fillText("Bangun Masagi", W / 2, bodyTop + 256);
+      ctx.fillText("BANJAR ", hx, headY);
+      const bW = ctx.measureText("BANJAR ").width;
+      const gText = ctx.createLinearGradient(0, headY - 30, 0, headY + 20);
+      gText.addColorStop(0, "#fff8d1");
+      gText.addColorStop(0.52, "#ffd24d");
+      gText.addColorStop(1, "#e6a200");
+      ctx.fillStyle = gText;
+      ctx.fillText("BERDAYA", hx + bW, headY, Math.max(80, leftW - bW - 40));
+      ctx.font = `italic 900 ${masagiSize}px "Plus Jakarta Sans", sans-serif`;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText("BANGUN MASAGI", padX + 8, headY + (isVertical ? 52 : 62), leftW - 14);
+      ctx.restore();
 
-      ctx.font = `500 20px "DM Sans", sans-serif`;
-      ctx.fillStyle = "#f1ede2";
-      wrapText(
-        ctx,
-        "Sinergi Pemerintah dan Masyarakat Kota Banjar di Provinsi Jawa Barat untuk melanjutkan pemulihan dan pembangunan berkelanjutan.",
-        Math.min(820, bodyW - 60)
-      ).forEach((ln, idx) => ctx.fillText(ln, W / 2, bodyTop + 314 + idx * 27));
+      const ulY = headY + (isVertical ? 84 : 100);
+      const ulGrad = ctx.createLinearGradient(padX + 10, 0, padX + leftW * 0.78, 0);
+      ulGrad.addColorStop(0, "#ffd24d");
+      ulGrad.addColorStop(1, "transparent");
+      ctx.fillStyle = ulGrad;
+      roundRectPath(ctx, padX + 10, ulY, leftW * 0.76, 6, 3);
+      ctx.fill();
 
-      const sumRect: PointerRect = {
-        x: Math.max(padX + 20, W / 2 - 390),
-        y: bodyTop + 388,
-        w: Math.min(bodyW - 40, 780),
-        h: 100,
-        align: "center",
-      };
-      targets.set("summary", sumRect);
-      ctx.strokeStyle = activeTarget === "summary" ? "#f0c869" : "rgba(212,166,74,0.48)";
-      ctx.lineWidth = activeTarget === "summary" ? 3 : 1.5;
-      ctx.strokeRect(sumRect.x, sumRect.y, sumRect.w, sumRect.h);
+      const ribY = ulY + 20;
+      const ribH = 44;
+      drawPosterRibbon(ctx, padX + 6, ribY, ribH, "Kaleidoskop Capaian Kinerja Kota Banjar 2026", leftW - 10);
+
+      const medR = isVertical ? 20 : 25;
+      const sumY = ribY + ribH + medR + 18;
+      const sumH = isVertical ? 114 : 148;
+      const cGap = isVertical ? 10 : 14;
+      const cw = (leftW - 8 - cGap * 2) / 3;
+      targets.set("summary", { x: padX + 4, y: sumY, w: leftW - 8, h: sumH, align: "center" });
 
       [
-        { v: "99,02%", l: "Efektivitas Final", c: "#f4cf72" },
-        { v: "Rp 82,90 M", l: "Realisasi 6 Pilar", c: "#ffffff" },
-        { v: "76,25", l: "IPM Kota Banjar", c: "#10b981" },
+        { kind: "trend" as MedallionKind, v: "99,02%", l1: "Realisasi", l2: "6 Pilar", c: "#ffffff" },
+        { kind: "wallet" as MedallionKind, v: "Rp 82,90 M", l1: "Total Realisasi", l2: "6 Pilar", c: "#ffe27a" },
+        { kind: "users" as MedallionKind, v: "IPM 76,25", l1: "Indeks Pembangunan", l2: "Manusia", c: "#ffffff" },
       ].forEach((s, idx) => {
-        const sx = sumRect.x + (sumRect.w / 3) * (idx + 0.5);
-        ctx.font = `800 34px "JetBrains Mono", monospace`;
+        const kx = padX + 4 + idx * (cw + cGap);
+        drawVideotronCard(ctx, kx, sumY, cw, sumH, 16, activeTarget === "summary", "#ffe27a", true);
+        drawPosterMedallion(ctx, kx + cw / 2, sumY, medR, s.kind);
+        ctx.textAlign = "center";
+        ctx.save();
+        ctx.shadowColor = "rgba(0,10,40,0.9)";
+        ctx.shadowBlur = 10;
+        ctx.font = `italic 900 ${isVertical ? 24 : 33}px "Plus Jakarta Sans", sans-serif`;
         ctx.fillStyle = s.c;
-        ctx.fillText(s.v, sx, sumRect.y + 40);
-        ctx.font = `600 16px "DM Sans", sans-serif`;
-        ctx.fillStyle = "#e4e0d5";
-        ctx.fillText(s.l, sx, sumRect.y + 74);
+        ctx.fillText(s.v, kx + cw / 2, sumY + (isVertical ? 48 : 62), cw - 16);
+        ctx.restore();
+        ctx.font = `800 ${isVertical ? 12.5 : 15}px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(s.l1, kx + cw / 2, sumY + (isVertical ? 78 : 104), cw - 12);
+        ctx.font = `900 ${isVertical ? 12.5 : 15}px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillStyle = "#ffe27a";
+        ctx.fillText(s.l2, kx + cw / 2, sumY + (isVertical ? 96 : 126), cw - 12);
       });
+
+      ctx.save();
+      ctx.filter = "brightness(1.25)";
+      ctx.shadowColor = "rgba(0,10,40,0.9)";
+      ctx.shadowBlur = 12;
+      drawContainImage(ctx, images.get(ASSETS.logoBerdaya), padX + 10, sumY + sumH + 18, 140, 52);
+      ctx.filter = "none";
+      ctx.restore();
+
+      if (isVertical) {
+        const closeRect: PointerRect = {
+          x: padX,
+          y: sumY + sumH + 78,
+          w: bodyW,
+          h: Math.max(150, bodyTop + bodyH - (sumY + sumH + 78)),
+          align: "corner",
+        };
+        ctx.save();
+        drawCurvedPhotoPanelPath(ctx, closeRect.x, closeRect.y, closeRect.w, closeRect.h, true);
+        ctx.clip();
+        drawCoverImage(ctx, images.get(ASSETS.kantorClosing), closeRect.x, closeRect.y, closeRect.w, closeRect.h, {
+          zoom: kbZoom,
+          alpha: 0.96,
+          brighten: true,
+        });
+        ctx.restore();
+        ctx.save();
+        ctx.strokeStyle = "#ffd24d";
+        ctx.lineWidth = 4;
+        drawCurvedPhotoPanelPath(ctx, closeRect.x, closeRect.y, closeRect.w, closeRect.h, true);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     // LUMINOUS LIGHT POINTER synced smoothly to target
@@ -1646,57 +2862,62 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
       let tx = tRect.x + tRect.w * 0.5;
       let ty = tRect.y + tRect.h * 0.5;
       if (tRect.align === "corner") {
-        tx = tRect.x + 8;
-        ty = tRect.y + 10;
+        tx = tRect.x + 10;
+        ty = tRect.y + 12;
       } else if (tRect.align === "left-badge") {
-        tx = tRect.x + 14;
+        tx = tRect.x + 16;
         ty = tRect.y + tRect.h * 0.5;
       } else if (tRect.align === "top") {
         tx = tRect.x + tRect.w * 0.5;
-        ty = tRect.y + 12;
+        ty = tRect.y + 14;
       }
       ptrX += (tx - ptrX) * 0.28;
       ptrY += (ty - ptrY) * 0.28;
 
-      const beam = ctx.createLinearGradient(W / 2, H - 30, ptrX, ptrY);
+      const beam = ctx.createLinearGradient(W / 2, H - 28, ptrX, ptrY);
       beam.addColorStop(0, "transparent");
-      beam.addColorStop(1, `${sc.accentHex}70`);
+      beam.addColorStop(1, "rgba(255, 226, 122, 0.55)");
       ctx.strokeStyle = beam;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.moveTo(W / 2, H - 30);
+      ctx.moveTo(W / 2, H - 28);
       ctx.lineTo(ptrX, ptrY);
       ctx.stroke();
 
-      const aura = ctx.createRadialGradient(ptrX, ptrY, 1, ptrX, ptrY, 26);
+      const aura = ctx.createRadialGradient(ptrX, ptrY, 1, ptrX, ptrY, 28);
       aura.addColorStop(0, "#fff8d6");
-      aura.addColorStop(0.4, `${sc.accentHex}88`);
+      aura.addColorStop(0.45, "rgba(255,210,77,0.65)");
       aura.addColorStop(1, "transparent");
       ctx.fillStyle = aura;
       ctx.beginPath();
-      ctx.arc(ptrX, ptrY, 26, 0, Math.PI * 2);
+      ctx.arc(ptrX, ptrY, 28, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.strokeStyle = "#fff8d6";
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.arc(ptrX, ptrY, 10 + Math.sin(elapsedSec * 10) * 2.5, 0, Math.PI * 2);
+      ctx.arc(ptrX, ptrY, 11 + Math.sin(elapsedSec * 10) * 2.5, 0, Math.PI * 2);
       ctx.stroke();
 
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
-      ctx.arc(ptrX, ptrY, 4.5, 0, Math.PI * 2);
+      ctx.arc(ptrX, ptrY, 5, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Subtitles bar
+    // High-contrast Royal Blue videotron subtitle ribbon (larger crisp text!)
     if (includeSubtitles) {
-      const subGrad = ctx.createLinearGradient(0, H - subReserve - 20, 0, H);
-      subGrad.addColorStop(0, "transparent");
-      subGrad.addColorStop(0.35, "rgba(6,6,8,0.9)");
-      subGrad.addColorStop(1, "rgba(6,6,8,0.98)");
+      const barTop = H - subReserve;
+      const subGrad = ctx.createLinearGradient(0, barTop - 10, 0, H);
+      subGrad.addColorStop(0, "rgba(2, 18, 53, 0)");
+      subGrad.addColorStop(0.22, "rgba(2, 18, 53, 0.94)");
+      subGrad.addColorStop(1, "rgba(2, 15, 44, 0.98)");
       ctx.fillStyle = subGrad;
-      ctx.fillRect(0, H - subReserve - 20, W, subReserve + 20);
+      ctx.fillRect(0, barTop - 10, W, subReserve + 10);
+
+      // Gold top hairline
+      ctx.fillStyle = "rgba(255, 214, 96, 0.45)";
+      ctx.fillRect(padX, barTop + 6, W - padX * 2, 1.5);
 
       const chunksSub = subtitlesPerScene[sIdx];
       let activeChunk = chunksSub[0];
@@ -1718,14 +2939,14 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
           }
         }
         ctx.save();
-        ctx.font = `700 ${isVertical ? 20 : 26}px "DM Sans", sans-serif`;
+        ctx.font = `800 30px "Plus Jakarta Sans", sans-serif`;
         ctx.textAlign = "left";
-        ctx.shadowColor = "rgba(0,0,0,0.95)";
-        ctx.shadowBlur = 8;
+        ctx.shadowColor = "rgba(1,8,28,0.96)";
+        ctx.shadowBlur = 10;
         const fullText = activeChunk.words.join(" ");
-        const lines = wrapText(ctx, fullText, W - padX * 2 - 28).slice(0, isVertical ? 3 : 2);
-        const lineH = isVertical ? 26 : 33;
-        const baseY = H - (lines.length === 3 ? 82 : lines.length === 2 ? 68 : 46);
+        const lines = wrapText(ctx, fullText, W - padX * 2 - 20).slice(0, 2);
+        const lineH = 38;
+        const baseY = lines.length === 2 ? H - 64 : H - 46;
         let wordCursor = 0;
         lines.forEach((ln, li) => {
           const lineWords = ln.split(/\s+/);
@@ -1735,10 +2956,10 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
           for (const w of lineWords) {
             ctx.fillStyle =
               wordCursor === activeWord
-                ? "#ffe799"
+                ? "#ffe27a"
                 : wordCursor < activeWord
                   ? "#ffffff"
-                  : "rgba(245,243,238,0.68)";
+                  : "rgba(232,240,255,0.72)";
             ctx.fillText(w, wx, wy);
             wx += ctx.measureText(w + " ").width;
             wordCursor++;
@@ -1748,16 +2969,17 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
       }
     }
 
-    // Continuous unified video progress bar (0% → 100% without resetting)
-    ctx.fillStyle = "rgba(245,243,238,0.12)";
-    ctx.fillRect(0, H - 5, W, 5);
+    // Continuous unified gold progress bar
+    ctx.fillStyle = "rgba(255,255,255,0.16)";
+    ctx.fillRect(0, H - 6, W, 6);
     const barGrad = ctx.createLinearGradient(0, 0, W * overallProgress, 0);
-    barGrad.addColorStop(0, "#d4a64a");
-    barGrad.addColorStop(1, sc.accentHex);
+    barGrad.addColorStop(0, "#d99416");
+    barGrad.addColorStop(0.55, "#ffd24d");
+    barGrad.addColorStop(1, "#fff4b5");
     ctx.fillStyle = barGrad;
-    ctx.fillRect(0, H - 5, W * overallProgress, 5);
+    ctx.fillRect(0, H - 6, W * overallProgress, 6);
 
-    // Smooth dual-frame crossfade dissolve during chapter transitions (no abrupt cuts!)
+    // Smooth dual-frame crossfade dissolve during chapter transitions
     const fadeElapsed = elapsedSec - crossfadeStartSec;
     if (prevCtx && fadeElapsed >= 0 && fadeElapsed < CROSSFADE_SEC) {
       const tFade = Math.max(0, Math.min(1, fadeElapsed / CROSSFADE_SEC));
@@ -1768,12 +2990,12 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
       ctx.restore();
     }
 
-    // Gentle closing fade-to-obsidian over final 0.45s outro release
+    // Gentle closing fade-to-Royal-Navy over final 0.45s outro release
     if (elapsedSec > totalDurationSec - 0.45) {
       const outT = Math.max(0, Math.min(1, (elapsedSec - (totalDurationSec - 0.45)) / 0.45));
       ctx.save();
-      ctx.globalAlpha = outT * 0.45;
-      ctx.fillStyle = "#08080a";
+      ctx.globalAlpha = outT * 0.42;
+      ctx.fillStyle = "#03153a";
       ctx.fillRect(0, 0, W, H);
       ctx.restore();
     }
@@ -1904,19 +3126,140 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
   });
 
   const targetMp4Name = `kaleidoskop-kota-banjar-2026-${durationMode}-16x9.mp4`;
-  try {
-    const resp = await fetch("/api/convert-mp4", {
-      method: "POST",
-      headers: {
-        "Content-Type": "video/webm",
-        "X-Export-Filename": targetMp4Name,
-      },
-      body: webmBlob,
-      signal,
-    });
-    if (resp.ok) {
-      const mp4Blob = await resp.blob();
-      if (mp4Blob && mp4Blob.size > 1024) {
+  let lastConvertErr = "";
+  const CHUNK_SIZE = 4 * 1024 * 1024; // 4 MB chunks stay safely below Cloud Run 32 MB proxy limit
+
+  const cleanServerError = (raw: string, status: number): string => {
+    const trimmed = (raw || "").trim();
+    if (status === 413) return "Ukuran potongan video terlalu besar (HTTP 413).";
+    if (!trimmed) return `HTTP ${status}`;
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed?.error) return String(parsed.error);
+    } catch {
+      // not JSON
+    }
+    if (trimmed.startsWith("<")) {
+      return `HTTP ${status} dari server proxy`;
+    }
+    return trimmed.slice(0, 180);
+  };
+
+  // Strictly convert to MP4 (H.264/AAC) using chunked upload + download — never silently fall back to .webm
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    if (signal.aborted) throw new Error("EXPORT_CANCELLED");
+    let jobId = "";
+    try {
+      // 1. Initialize server conversion session
+      const initResp = await fetch("/api/convert-mp4/init", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: targetMp4Name,
+          mimeType: webmBlob.type || "video/webm",
+        }),
+        signal,
+      });
+      if (!initResp.ok) {
+        const txt = await initResp.text().catch(() => "");
+        lastConvertErr = cleanServerError(txt, initResp.status);
+        continue;
+      }
+      const initData = (await initResp.json()) as { jobId?: string };
+      jobId = initData?.jobId ?? "";
+      if (!jobId) {
+        lastConvertErr = "ID sesi konversi MP4 tidak valid.";
+        continue;
+      }
+
+      // 2. Upload WebM in 4 MB binary chunks
+      const totalUpChunks = Math.max(1, Math.ceil(webmBlob.size / CHUNK_SIZE));
+      let uploadFailed = false;
+      for (let i = 0; i < totalUpChunks; i++) {
+        if (signal.aborted) throw new Error("EXPORT_CANCELLED");
+        const start = i * CHUNK_SIZE;
+        const end = Math.min(webmBlob.size, start + CHUNK_SIZE);
+        const slice = webmBlob.slice(start, end);
+        onProgress({
+          phase: "converting",
+          label: `Mengunggah video ke server (${i + 1}/${totalUpChunks})...`,
+          pct: Math.round(86 + ((i + 1) / totalUpChunks) * 6),
+          voiceCount: voicedScenes,
+          totalScenes: scenes.length,
+        });
+        const chunkResp = await fetch(`/api/convert-mp4/chunk/${jobId}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/octet-stream" },
+          body: slice,
+          signal,
+        });
+        if (!chunkResp.ok) {
+          const txt = await chunkResp.text().catch(() => "");
+          lastConvertErr = cleanServerError(txt, chunkResp.status);
+          uploadFailed = true;
+          break;
+        }
+      }
+      if (uploadFailed) continue;
+
+      // 3. Transcode WebM -> MP4 (H.264/AAC) on server
+      onProgress({
+        phase: "converting",
+        label:
+          attempt === 1
+            ? "Mengonversi video ke format MP4 HD..."
+            : "Mengulang konversi ke format MP4 HD...",
+        pct: 93,
+        voiceCount: voicedScenes,
+        totalScenes: scenes.length,
+      });
+      const finishResp = await fetch(`/api/convert-mp4/finish/${jobId}`, {
+        method: "POST",
+        signal,
+      });
+      if (!finishResp.ok) {
+        const txt = await finishResp.text().catch(() => "");
+        lastConvertErr = cleanServerError(txt, finishResp.status);
+        continue;
+      }
+      const finishData = (await finishResp.json()) as { totalBytes?: number };
+      const totalBytes = Number(finishData?.totalBytes ?? 0);
+      if (!totalBytes || totalBytes < 1024) {
+        lastConvertErr = "File MP4 hasil konversi kosong.";
+        continue;
+      }
+
+      // 4. Download MP4 in 4 MB chunks so large HD MP4 responses also bypass proxy limits
+      const totalDownChunks = Math.max(1, Math.ceil(totalBytes / CHUNK_SIZE));
+      const mp4Parts: BlobPart[] = [];
+      let downloadFailed = false;
+      for (let i = 0; i < totalDownChunks; i++) {
+        if (signal.aborted) throw new Error("EXPORT_CANCELLED");
+        const start = i * CHUNK_SIZE;
+        const end = Math.min(totalBytes - 1, start + CHUNK_SIZE - 1);
+        onProgress({
+          phase: "converting",
+          label: `Mengunduh MP4 HD (${i + 1}/${totalDownChunks})...`,
+          pct: Math.round(94 + ((i + 1) / totalDownChunks) * 5),
+          voiceCount: voicedScenes,
+          totalScenes: scenes.length,
+        });
+        const dlResp = await fetch(`/api/convert-mp4/download/${jobId}?start=${start}&end=${end}`, {
+          method: "GET",
+          signal,
+        });
+        if (!dlResp.ok) {
+          const txt = await dlResp.text().catch(() => "");
+          lastConvertErr = cleanServerError(txt, dlResp.status);
+          downloadFailed = true;
+          break;
+        }
+        mp4Parts.push(await dlResp.arrayBuffer());
+      }
+      if (downloadFailed) continue;
+
+      const mp4Blob = new Blob(mp4Parts, { type: "video/mp4" });
+      if (mp4Blob.size > 1024) {
         const filename = targetMp4Name;
         const downloadUrl = URL.createObjectURL(mp4Blob);
         const sizeMb = (mp4Blob.size / (1024 * 1024)).toFixed(1);
@@ -1932,27 +3275,32 @@ export async function exportPresentationVideo(options: ExportOptions): Promise<{
           format: "mp4",
           sizeMb,
         });
-        return { filename, format: "mp4", downloadUrl, sizeMb, voicedScenes, totalScenes: scenes.length };
+        return {
+          filename,
+          format: "mp4",
+          downloadUrl,
+          sizeMb,
+          voicedScenes,
+          totalScenes: scenes.length,
+        };
+      }
+      lastConvertErr = "File MP4 hasil konversi kosong.";
+    } catch (err) {
+      if (signal.aborted || (err instanceof Error && err.message === "EXPORT_CANCELLED")) {
+        throw new Error("EXPORT_CANCELLED");
+      }
+      lastConvertErr = err instanceof Error ? err.message : "Koneksi ke server konversi terputus.";
+    } finally {
+      if (jobId) {
+        fetch(`/api/convert-mp4/${jobId}`, { method: "DELETE" }).catch(() => {});
       }
     }
-  } catch {
-    // fallback cleanly to direct WebM download
+    if (attempt === 1) {
+      await new Promise((r) => window.setTimeout(r, 900));
+    }
   }
 
-  const filename = `kaleidoskop-kota-banjar-2026-${durationMode}-16x9.webm`;
-  const downloadUrl = URL.createObjectURL(webmBlob);
-  const sizeMb = (webmBlob.size / (1024 * 1024)).toFixed(1);
-  triggerDownload(webmBlob, filename);
-  onProgress({
-    phase: "done",
-    label: `Selesai! ${filename} (${sizeMb} MB) siap diunduh.`,
-    pct: 100,
-    voiceCount: voicedScenes,
-    totalScenes: scenes.length,
-    downloadUrl,
-    filename,
-    format: "webm",
-    sizeMb,
-  });
-  return { filename, format: "webm", downloadUrl, sizeMb, voicedScenes, totalScenes: scenes.length };
+  throw new Error(
+    `Konversi ke format MP4 gagal (${lastConvertErr || "server tidak merespons"}). Pastikan server konversi aktif lalu klik Export ke MP4 kembali.`
+  );
 }

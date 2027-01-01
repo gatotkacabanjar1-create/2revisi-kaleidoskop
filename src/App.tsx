@@ -5,6 +5,7 @@ import {
   Copy,
   Download,
   Loader2,
+  Lock,
   Maximize2,
   Minimize2,
   Monitor,
@@ -123,6 +124,9 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [copiedQuick, setCopiedQuick] = useState(false);
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
+  const isExporting = Boolean(
+    exportProgress && exportProgress.phase !== "done" && exportProgress.phase !== "error"
+  );
 
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
@@ -554,6 +558,7 @@ export default function App() {
   }, []);
 
   const handleTogglePlay = useCallback(() => {
+    if (isExporting) return;
     setActiveTab("panggung");
     if (!playing) audioEngine.unlockAudio();
     setPlaying((p) => {
@@ -575,9 +580,10 @@ export default function App() {
       }
       return !p;
     });
-  }, [playing, sceneIndex, sceneElapsedSec, currentScene.durationSec]);
+  }, [playing, sceneIndex, sceneElapsedSec, currentScene.durationSec, isExporting]);
 
   const handleGoScene = useCallback((idx: number, autoPlay?: boolean) => {
+    if (isExporting) return;
     const clamped = Math.max(0, Math.min(activeScenesRef.current.length - 1, idx));
     clearPendingAdvance();
     voicedSceneKeyRef.current = null;
@@ -591,7 +597,7 @@ export default function App() {
       if (autoPlay) audioEngine.unlockAudio();
       setPlaying(autoPlay);
     }
-  }, []);
+  }, [isExporting]);
 
   const previewScrubToTime = useCallback(
     (targetSec: number) => {
@@ -660,6 +666,7 @@ export default function App() {
   };
 
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isExporting) return;
     if (e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest("button, a, input, select, textarea")) return;
@@ -735,9 +742,10 @@ export default function App() {
     }
   };
 
-  // Keyboard shortcuts
+  // Keyboard shortcuts (locked while exporting so no state changes mid-render)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isExporting) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT") return;
       if (e.code === "Space") {
@@ -755,7 +763,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [handleTogglePlay, handleGoScene, sceneIndex, toggleFullscreen]);
+  }, [handleTogglePlay, handleGoScene, sceneIndex, toggleFullscreen, isExporting]);
 
   const handleCopyCurrentScript = async () => {
     await navigator.clipboard.writeText(currentNarration);
@@ -764,6 +772,7 @@ export default function App() {
   };
 
   const handleResetDefaults = () => {
+    if (isExporting) return;
     try {
       localStorage.removeItem(STORAGE_PREFS_KEY);
     } catch {
@@ -781,7 +790,7 @@ export default function App() {
   };
 
   const handleWarmAllVoices = async () => {
-    if (warmState.running) return;
+    if (warmState.running || isExporting) return;
     const list = activeScenes;
     setWarmState({ running: true, current: 0, total: list.length, notice: null });
     setVoiceMode("auto");
@@ -839,9 +848,7 @@ export default function App() {
   };
 
   const handleDownloadVideo = async () => {
-    if (exportProgress && exportProgress.phase !== "done" && exportProgress.phase !== "error") {
-      return;
-    }
+    if (isExporting) return;
     if (exportProgress?.downloadUrl) {
       URL.revokeObjectURL(exportProgress.downloadUrl);
     }
@@ -850,22 +857,45 @@ export default function App() {
     audioEngine.stopVoice();
     audioEngine.stopMusicBed();
 
+    // Freeze immutable snapshot of all settings before starting render
+    const frozenScenes = activeScenes.map((s) => ({ ...s }));
+    const frozenNarrations = { ...customNarrations };
+    const frozenVoiceId = maleVoiceId;
+    const frozenPreset = acousticPreset;
+    const frozenMusic = musicEnabled;
+    const frozenSubtitles = showSubtitles;
+    const frozenDurationMode = durationMode;
+    const presetLabel =
+      ACOUSTIC_PRESETS.find((p) => p.id === frozenPreset)?.label ?? frozenPreset;
+    const lockedSummary = `${frozenVoiceId} · ${presetLabel} · 16:9 HD · MP4 · ${
+      frozenMusic ? "Musik ON" : "Musik OFF"
+    } · ${frozenSubtitles ? "Subtitle ON" : "Subtitle OFF"}`;
+
     const controller = new AbortController();
     exportAbortRef.current = controller;
-    setExportProgress({ phase: "assets", label: "Memulai ekspor video utuh...", pct: 2 });
+    setExportProgress({
+      phase: "assets",
+      label: "Memulai ekspor video MP4 HD...",
+      pct: 2,
+      lockedSummary,
+    });
 
     try {
       await exportPresentationVideo({
-        scenes: activeScenes,
-        customNarrations,
+        scenes: frozenScenes,
+        customNarrations: frozenNarrations,
         aspectMode,
-        voiceId: maleVoiceId,
-        preset: acousticPreset,
-        includeMusic: musicEnabled,
-        includeSubtitles: showSubtitles,
-        durationMode,
+        voiceId: frozenVoiceId,
+        preset: frozenPreset,
+        includeMusic: frozenMusic,
+        includeSubtitles: frozenSubtitles,
+        durationMode: frozenDurationMode,
         signal: controller.signal,
-        onProgress: (p) => setExportProgress(p),
+        onProgress: (p) =>
+          setExportProgress({
+            ...p,
+            lockedSummary: p.lockedSummary ?? lockedSummary,
+          }),
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "";
@@ -874,8 +904,9 @@ export default function App() {
       } else {
         setExportProgress({
           phase: "error",
-          label: msg || "Terjadi kendala saat membuat video. Silakan coba lagi.",
+          label: msg || "Terjadi kendala saat membuat file MP4. Silakan coba lagi.",
           pct: 0,
+          lockedSummary,
         });
       }
     } finally {
@@ -897,15 +928,16 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen overflow-x-hidden flex flex-col bg-[#08080a] text-[#f5f3ee]">
+    <div className="min-h-screen overflow-x-hidden flex flex-col bg-[#03153a] text-[#ffffff]">
       {/* Strict 3-zone Top Bar Contract */}
-      <header className="sticky top-0 z-50 border-b border-[#f5f3ee]/10 bg-[#08080a]/92 backdrop-blur-md">
+      <header className="sticky top-0 z-50 border-b border-[#f5c23b]/25 bg-[#021235]/94 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-2.5 sm:gap-6 px-3 sm:px-6 py-3">
           {/* Zone 1: Single wordmark */}
           <button
             type="button"
+            disabled={isExporting}
             onClick={() => setActiveTab("panggung")}
-            className="font-display text-sm sm:text-base lg:text-lg font-extrabold tracking-tight text-gold-gradient whitespace-nowrap shrink-0 cursor-pointer"
+            className="font-display text-sm sm:text-base lg:text-lg font-extrabold tracking-tight text-gold-gradient whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
           >
             Banjar Berdaya
           </button>
@@ -918,14 +950,15 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
+                  disabled={isExporting}
                   onClick={() => setActiveTab(item.id)}
-                  className={`relative py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    active ? "text-white" : "text-[#a6a39a] hover:text-white"
+                  className={`relative py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-50 ${
+                    active ? "text-white" : "text-[#c8dcff] hover:text-white"
                   }`}
                 >
                   {item.label}
                   {active && (
-                    <span className="absolute inset-x-0 -bottom-[14px] h-[2px] bg-[#d4a64a]" />
+                    <span className="absolute inset-x-0 -bottom-[14px] h-[2px] bg-[#f5c23b]" />
                   )}
                 </button>
               );
@@ -936,8 +969,9 @@ export default function App() {
           <div className="shrink-0">
             <button
               type="button"
+              disabled={isExporting}
               onClick={() => void toggleFullscreen()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#d4a64a] px-3.5 sm:px-4 py-2 text-xs font-semibold text-[#08080a] hover:bg-[#e5bc62] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#f5c23b] px-3.5 sm:px-4 py-2 text-xs font-bold text-[#03153a] hover:bg-[#ffe27a] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {isFullscreen ? (
                 <>
@@ -962,8 +996,8 @@ export default function App() {
             {/* Compact presentation title row above stage */}
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div className="min-w-0">
-                <div className="text-[11px] sm:text-xs text-[#a6a39a] leading-snug">
-                  Laporan Final 31 Desember 2026 · Efektivitas 99,02% · Realisasi Rp 82.900.855.332
+                <div className="text-[11px] sm:text-xs text-[#ffe27a] font-medium leading-snug">
+                  Mode Videotron · Efektivitas 99,02% · Realisasi Rp 82,90 M
                 </div>
                 <h1 className="mt-0.5 font-display text-xl sm:text-2xl lg:text-[2rem] font-extrabold tracking-tight text-white leading-tight">
                   Kaleidoskop Capaian Kinerja Pemerintah Kota Banjar 2026
@@ -972,23 +1006,23 @@ export default function App() {
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 {/* Durasi terkunci maksimal 3 menit */}
-                <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#121217] px-3 py-1.5 border border-[#d4a64a]/35 shrink-0 text-xs font-semibold text-[#f2cf78] whitespace-nowrap">
+                <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#06215a] px-3 py-1.5 border border-[#f5c23b]/45 shrink-0 text-xs font-semibold text-[#ffe27a] whitespace-nowrap">
                   <Clock className="h-3.5 w-3.5" />
                   Maks. 3 Menit
                 </div>
-                {/* Format terkunci lanskap 16:9 HD (tanpa mode potret) */}
-                <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#121217] px-3 py-1.5 border border-[#f5f3ee]/10 shrink-0 text-xs font-medium text-[#f2cf78]">
+                {/* Format terkunci lanskap 16:9 HD */}
+                <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#06215a] px-3 py-1.5 border border-[#ffffff]/18 shrink-0 text-xs font-medium text-[#ffe27a]">
                   <Monitor className="h-3.5 w-3.5" />
                   16:9 HD
                 </div>
                 <button
                   type="button"
                   onClick={() => void handleDownloadVideo()}
-                  disabled={Boolean(exportProgress && exportProgress.phase !== "done" && exportProgress.phase !== "error")}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#d4a64a] px-3.5 py-1.5 text-xs font-semibold text-[#08080a] hover:bg-[#e5bc62] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+                  disabled={isExporting}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#f5c23b] px-3.5 py-1.5 text-xs font-bold text-[#03153a] hover:bg-[#ffe27a] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
                   title="Ekspor dan unduh presentasi video menjadi file MP4 HD 16:9"
                 >
-                  {exportProgress && exportProgress.phase !== "done" && exportProgress.phase !== "error" ? (
+                  {isExporting ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <Download className="h-3.5 w-3.5" />
@@ -1038,7 +1072,7 @@ export default function App() {
               </div>
 
               {/* Transport & Timeline Scrubber Bar */}
-              <div className="mx-auto w-full rounded-xl border border-[#f5f3ee]/10 bg-[#101015] px-4 py-3 space-y-3">
+              <div className="mx-auto w-full rounded-xl border border-[#f5c23b]/30 bg-[#051d52] px-4 py-3 space-y-3">
                 {/* Seamless continuous unified video timeline scrubber (draggable + visible gold knob) */}
                 <div className="space-y-1.5">
                   {(() => {
@@ -1110,50 +1144,56 @@ export default function App() {
                         {/* Full-area accessible range input for mouse, touch & keyboard dragging */}
                         <input
                           type="range"
+                          disabled={isExporting}
                           min={0}
                           max={totalDurationSec}
                           step={0.05}
                           value={totalElapsedSec}
                           onPointerDown={() => {
+                            if (isExporting) return;
                             isScrubbingRef.current = true;
                             setIsScrubbing(true);
                           }}
                           onChange={(e) => {
+                            if (isExporting) return;
                             const val = parseFloat(e.target.value);
                             handleJumpTotalTime(val);
                           }}
                           onPointerUp={(e) => {
+                            if (isExporting) return;
                             const val = parseFloat((e.target as HTMLInputElement).value);
                             commitScrubToTime(val);
                           }}
                           onPointerCancel={(e) => {
+                            if (isExporting) return;
                             const val = parseFloat((e.target as HTMLInputElement).value);
                             commitScrubToTime(val);
                           }}
                           onMouseUp={(e) => {
-                            if (isScrubbingRef.current) {
+                            if (isScrubbingRef.current && !isExporting) {
                               const val = parseFloat((e.target as HTMLInputElement).value);
                               commitScrubToTime(val);
                             }
                           }}
                           onTouchEnd={(e) => {
-                            if (isScrubbingRef.current) {
+                            if (isScrubbingRef.current && !isExporting) {
                               const val = parseFloat((e.target as HTMLInputElement).value);
                               commitScrubToTime(val);
                             }
                           }}
                           onKeyUp={(e) => {
                             if (
-                              e.key === "ArrowLeft" ||
-                              e.key === "ArrowRight" ||
-                              e.key === "Home" ||
-                              e.key === "End"
+                              !isExporting &&
+                              (e.key === "ArrowLeft" ||
+                                e.key === "ArrowRight" ||
+                                e.key === "Home" ||
+                                e.key === "End")
                             ) {
                               commitScrubToTime(parseFloat((e.target as HTMLInputElement).value));
                             }
                           }}
                           aria-label="Timeline video utuh (geser untuk pindah waktu)"
-                          className="absolute inset-0 z-10 h-full w-full opacity-0 cursor-pointer"
+                          className="absolute inset-0 z-10 h-full w-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
                         />
                       </div>
                     );
@@ -1182,16 +1222,17 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => handleGoScene(sceneIndex - 1)}
-                      disabled={sceneIndex === 0}
-                      className="rounded-lg p-2 text-[#f5f3ee]/85 hover:bg-[#f5f3ee]/10 disabled:opacity-35 cursor-pointer transition-colors"
+                      disabled={isExporting || sceneIndex === 0}
+                      className="rounded-lg p-2 text-white/85 hover:bg-white/10 disabled:opacity-35 cursor-pointer transition-colors"
                       title="Scene sebelumnya"
                     >
                       <SkipBack className="h-4 w-4" />
                     </button>
                     <button
                       type="button"
+                      disabled={isExporting}
                       onClick={handleTogglePlay}
-                      className="inline-flex items-center gap-2 rounded-lg bg-[#d4a64a] px-4 py-2 text-xs font-semibold text-[#08080a] hover:bg-[#e5bc62] transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-2 rounded-lg bg-[#f5c23b] px-4 py-2 text-xs font-bold text-[#03153a] hover:bg-[#ffe27a] disabled:opacity-50 transition-colors cursor-pointer"
                     >
                       {playing ? (
                         <>
@@ -1208,31 +1249,33 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => handleGoScene(sceneIndex + 1)}
-                      disabled={sceneIndex === activeScenes.length - 1}
-                      className="rounded-lg p-2 text-[#f5f3ee]/85 hover:bg-[#f5f3ee]/10 disabled:opacity-35 cursor-pointer transition-colors"
+                      disabled={isExporting || sceneIndex === activeScenes.length - 1}
+                      className="rounded-lg p-2 text-white/85 hover:bg-white/10 disabled:opacity-35 cursor-pointer transition-colors"
                       title="Bagian berikutnya"
                     >
                       <SkipForward className="h-4 w-4" />
                     </button>
                     <button
                       type="button"
+                      disabled={isExporting}
                       onClick={() => handleGoScene(0, true)}
-                      className="rounded-lg p-2 text-[#a6a39a] hover:text-white hover:bg-[#f5f3ee]/10 cursor-pointer transition-colors"
+                      className="rounded-lg p-2 text-[#c8dcff] hover:text-white hover:bg-white/10 disabled:opacity-35 cursor-pointer transition-colors"
                       title="Putar ulang dari awal"
                     >
                       <RotateCcw className="h-4 w-4" />
                     </button>
                   </div>
 
-                  {/* Right: Subtitle, Music, Copy, Fullscreen */}
+                  {/* Right: Subtitle, Music, Copy, Export, Fullscreen */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
+                      disabled={isExporting}
                       onClick={() => setShowSubtitles((v) => !v)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 ${
                         showSubtitles
-                          ? "border-[#d4a64a]/50 bg-[#d4a64a]/12 text-[#f2cf78]"
-                          : "border-[#f5f3ee]/12 text-[#a6a39a] hover:text-white"
+                          ? "border-[#f5c23b]/60 bg-[#f5c23b]/16 text-[#ffe27a]"
+                          : "border-white/15 text-[#c8dcff] hover:text-white"
                       }`}
                     >
                       <Subtitles className="h-3.5 w-3.5" />
@@ -1240,11 +1283,12 @@ export default function App() {
                     </button>
                     <button
                       type="button"
+                      disabled={isExporting}
                       onClick={() => setMusicEnabled((v) => !v)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 ${
                         musicEnabled
-                          ? "border-[#d4a64a]/50 bg-[#d4a64a]/12 text-[#f2cf78]"
-                          : "border-[#f5f3ee]/12 text-[#a6a39a] hover:text-white"
+                          ? "border-[#f5c23b]/60 bg-[#f5c23b]/16 text-[#ffe27a]"
+                          : "border-white/15 text-[#c8dcff] hover:text-white"
                       }`}
                     >
                       <Music className="h-3.5 w-3.5" />
@@ -1252,8 +1296,9 @@ export default function App() {
                     </button>
                     <button
                       type="button"
+                      disabled={isExporting}
                       onClick={handleCopyCurrentScript}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#f5f3ee]/12 px-2.5 py-1.5 text-xs font-medium text-[#c7c3b8] hover:border-[#f0c869]/50 hover:text-white transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-2.5 py-1.5 text-xs font-medium text-[#dce7ff] hover:border-[#f5c23b]/60 hover:text-white disabled:opacity-50 transition-colors cursor-pointer"
                     >
                       {copiedQuick ? (
                         <>
@@ -1270,17 +1315,18 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => void handleDownloadVideo()}
-                      disabled={Boolean(exportProgress && exportProgress.phase !== "done" && exportProgress.phase !== "error")}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#d4a64a] px-3 py-1.5 text-xs font-semibold text-[#08080a] hover:bg-[#e5bc62] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
-                      title="Export dan download video versi MP4 16:9 HD sesuai setelan suara, teks, dan transisi saat ini"
+                      disabled={isExporting}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#f5c23b] px-3 py-1.5 text-xs font-bold text-[#03153a] hover:bg-[#ffe27a] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+                      title="Export dan download video versi MP4 16:9 HD sesuai setelan terkunci saat ini"
                     >
                       <Download className="h-3.5 w-3.5" />
                       Export ke MP4
                     </button>
                     <button
                       type="button"
+                      disabled={isExporting}
                       onClick={() => void toggleFullscreen()}
-                      className="rounded-lg border border-[#f5f3ee]/12 p-1.5 text-[#c7c3b8] hover:border-[#f0c869]/50 hover:text-white transition-colors cursor-pointer"
+                      className="rounded-lg border border-white/15 p-1.5 text-[#dce7ff] hover:border-[#f5c23b]/60 hover:text-white disabled:opacity-50 transition-colors cursor-pointer"
                       title="Mode layar penuh"
                     >
                       {isFullscreen ? (
@@ -1295,9 +1341,9 @@ export default function App() {
             </div>
 
             {/* Audio & Acoustic Preset Panel */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 rounded-xl border border-[#f5f3ee]/10 bg-[#101014] p-4">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 rounded-xl border border-[#f5c23b]/25 bg-[#051d52] p-4">
               <div className="lg:col-span-7 space-y-2">
-                <div className="text-xs font-medium text-[#f5f3ee]">
+                <div className="text-xs font-semibold text-white">
                   Preset Akustik Narator
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -1307,17 +1353,18 @@ export default function App() {
                       <button
                         key={p.id}
                         type="button"
+                        disabled={isExporting}
                         onClick={() => setAcousticPreset(p.id)}
-                        className={`text-left rounded-lg border px-3 py-2 transition-colors cursor-pointer ${
+                        className={`text-left rounded-lg border px-3 py-2 transition-colors cursor-pointer disabled:opacity-50 ${
                           selected
-                            ? "border-[#d4a64a]/70 bg-[#d4a64a]/12"
-                            : "border-[#f5f3ee]/10 bg-[#0b0b0f] hover:border-[#f5f3ee]/25"
+                            ? "border-[#f5c23b]/80 bg-[#0b3ea8]/60"
+                            : "border-white/12 bg-[#03153a] hover:border-white/30"
                         }`}
                       >
-                        <div className={`text-xs font-semibold ${selected ? "text-[#f2cf78]" : "text-white"}`}>
+                        <div className={`text-xs font-semibold ${selected ? "text-[#ffe27a]" : "text-white"}`}>
                           {p.label}
                         </div>
-                        <div className="mt-0.5 text-[10.5px] text-[#a6a39a] leading-snug">
+                        <div className="mt-0.5 text-[10.5px] text-[#c8dcff] leading-snug">
                           {p.description}
                         </div>
                       </button>
@@ -1326,16 +1373,17 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="lg:col-span-5 flex flex-col justify-between gap-2.5 lg:border-l lg:border-[#f5f3ee]/10 lg:pl-4">
+              <div className="lg:col-span-5 flex flex-col justify-between gap-2.5 lg:border-l lg:border-white/12 lg:pl-4">
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                    <div className="text-xs font-medium text-[#f5f3ee]">
+                    <div className="text-xs font-semibold text-white">
                       Karakter Suara Pria (Maks. 3 Menit)
                     </div>
                     <button
                       type="button"
+                      disabled={isExporting}
                       onClick={handleResetDefaults}
-                      className="inline-flex items-center gap-1 rounded-md border border-[#d4a64a]/35 bg-[#0b0b0f] px-2 py-0.5 text-[10.5px] font-medium text-[#f0c869] hover:bg-[#d4a64a]/15 transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-md border border-[#f5c23b]/45 bg-[#03153a] px-2 py-0.5 text-[10.5px] font-medium text-[#ffe27a] hover:bg-[#0b3ea8]/50 disabled:opacity-50 transition-colors cursor-pointer"
                     >
                       <RotateCcw className="h-3 w-3" />
                       Reset Bawaan
@@ -1348,20 +1396,21 @@ export default function App() {
                         <button
                           key={v.id}
                           type="button"
+                          disabled={isExporting}
                           onClick={() => {
                             setMaleVoiceId(v.id);
                             voicedSceneKeyRef.current = null;
                           }}
-                          className={`text-left rounded-lg border px-2.5 py-1.5 transition-colors cursor-pointer ${
+                          className={`text-left rounded-lg border px-2.5 py-1.5 transition-colors cursor-pointer disabled:opacity-50 ${
                             active
-                              ? "border-[#d4a64a]/80 bg-[#d4a64a]/15"
-                              : "border-[#f5f3ee]/10 bg-[#0b0b0f] hover:border-[#f5f3ee]/25"
+                              ? "border-[#f5c23b]/85 bg-[#0b3ea8]/60"
+                              : "border-white/12 bg-[#03153a] hover:border-white/30"
                           }`}
                         >
-                          <div className={`text-[11px] font-semibold leading-tight ${active ? "text-[#f2cf78]" : "text-white"}`}>
+                          <div className={`text-[11px] font-semibold leading-tight ${active ? "text-[#ffe27a]" : "text-white"}`}>
                             {v.label}
                           </div>
-                          <div className="text-[9.5px] text-[#a6a39a] leading-tight mt-0.5 truncate">
+                          <div className="text-[9.5px] text-[#c8dcff] leading-tight mt-0.5 truncate">
                             {v.subtitle}
                           </div>
                         </button>
@@ -1369,7 +1418,7 @@ export default function App() {
                     })}
                   </div>
 
-                  <div className="text-xs font-medium text-[#f5f3ee] mb-1.5">
+                  <div className="text-xs font-semibold text-white mb-1.5">
                     Sumber Sulih Suara (dengan Fallback Aman)
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1386,14 +1435,15 @@ export default function App() {
                         <button
                           key={opt.id}
                           type="button"
+                          disabled={isExporting}
                           onClick={() => {
                             setVoiceMode(opt.id);
                             voicedSceneKeyRef.current = null;
                           }}
-                          className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap ${
                             active
-                              ? "border-[#d4a64a]/70 bg-[#d4a64a]/15 text-[#f2cf78]"
-                              : "border-[#f5f3ee]/10 bg-[#0b0b0f] text-[#a6a39a] hover:text-white"
+                              ? "border-[#f5c23b]/75 bg-[#0b3ea8]/60 text-[#ffe27a]"
+                              : "border-white/12 bg-[#03153a] text-[#c8dcff] hover:text-white"
                           }`}
                         >
                           <Icon className="h-3.5 w-3.5" />
@@ -1432,9 +1482,9 @@ export default function App() {
                     </span>
                     <button
                       type="button"
-                      disabled={warmState.running}
+                      disabled={warmState.running || isExporting}
                       onClick={() => void handleWarmAllVoices()}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-[#d4a64a]/50 bg-[#d4a64a]/12 px-2.5 py-1 text-[10.5px] font-semibold text-[#f2cf78] hover:bg-[#d4a64a]/22 disabled:opacity-60 transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-[#f5c23b]/55 bg-[#f5c23b]/15 px-2.5 py-1 text-[10.5px] font-semibold text-[#ffe27a] hover:bg-[#f5c23b]/25 disabled:opacity-60 transition-colors cursor-pointer"
                     >
                       {warmState.running ? (
                         <>
@@ -1470,11 +1520,12 @@ export default function App() {
                     <button
                       key={s.id}
                       type="button"
+                      disabled={isExporting}
                       onClick={() => handleGoScene(idx, true)}
-                      className={`text-left rounded-lg border p-2.5 transition-all cursor-pointer ${
+                      className={`text-left rounded-lg border p-2.5 transition-all cursor-pointer disabled:opacity-50 ${
                         isCurrent
-                          ? "bg-[#16161f] border-[#d4a64a]/80"
-                          : "bg-[#101014] border-[#f5f3ee]/8 hover:border-[#f5f3ee]/25"
+                          ? "bg-[#0a3184] border-[#f5c23b]/85"
+                          : "bg-[#051d52] border-white/12 hover:border-[#f5c23b]/50"
                       }`}
                     >
                       <div className="flex items-center justify-between text-[10px] font-mono tabular-nums">
@@ -1520,8 +1571,8 @@ export default function App() {
 
       {/* In-app Video Export Progress Overlay */}
       {exportProgress && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-2xl border border-[#d4a64a]/40 bg-[#111117] p-5 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#020d28]/80 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-2xl border border-[#f5c23b]/55 bg-[#051d52] p-5 shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 {exportProgress.phase === "done" ? (
@@ -1529,24 +1580,24 @@ export default function App() {
                 ) : exportProgress.phase === "error" ? (
                   <X className="h-5 w-5 text-[#fb7185] shrink-0" />
                 ) : (
-                  <Loader2 className="h-5 w-5 text-[#f0c869] animate-spin shrink-0" />
+                  <Loader2 className="h-5 w-5 text-[#ffe27a] animate-spin shrink-0" />
                 )}
                 <div>
                   <h3 className="font-display text-sm font-bold text-white">
                     {exportProgress.phase === "done"
-                      ? "Video Siap Digunakan"
+                      ? "Video MP4 Siap Digunakan"
                       : exportProgress.phase === "error"
-                        ? "Ekspor Video Tergendala"
-                        : `Mengekspor Video ${aspectMode} (MP4)`}
+                        ? "Ekspor MP4 Tergendala"
+                        : `Mengekspor Video ${aspectMode} (MP4 HD)`}
                   </h3>
-                  <p className="mt-0.5 text-xs text-[#a6a39a]">{exportProgress.label}</p>
+                  <p className="mt-0.5 text-xs text-[#dce7ff]">{exportProgress.label}</p>
                 </div>
               </div>
               {(exportProgress.phase === "done" || exportProgress.phase === "error") && (
                 <button
                   type="button"
                   onClick={handleCloseExportModal}
-                  className="rounded-lg p-1 text-[#a6a39a] hover:text-white cursor-pointer"
+                  className="rounded-lg p-1 text-[#c8dcff] hover:text-white cursor-pointer"
                   aria-label="Tutup"
                 >
                   <X className="h-4 w-4" />
@@ -1554,15 +1605,25 @@ export default function App() {
               )}
             </div>
 
+            {exportProgress.lockedSummary && (
+              <div className="flex items-start gap-2 rounded-lg border border-[#f5c23b]/40 bg-[#03153a] px-3 py-2 text-[11px] text-[#ffe27a] leading-snug">
+                <Lock className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                <span>
+                  <strong className="font-semibold text-white">Pengaturan terkunci saat render:</strong>{" "}
+                  {exportProgress.lockedSummary}
+                </span>
+              </div>
+            )}
+
             {exportProgress.phase !== "error" && (
               <div className="space-y-1.5">
-                <div className="h-2 w-full rounded-full bg-[#f5f3ee]/10 overflow-hidden">
+                <div className="h-2.5 w-full rounded-full bg-white/15 overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#d4a64a] to-[#f8e1a6] transition-[width] duration-200"
+                    className="h-full rounded-full bg-gradient-to-r from-[#d99416] via-[#ffd24d] to-[#fff4b5] transition-[width] duration-200"
                     style={{ width: `${Math.max(2, Math.min(100, exportProgress.pct))}%` }}
                   />
                 </div>
-                <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#a6a39a]">
+                <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#dce7ff]">
                   <span>{exportProgress.pct}%</span>
                   {typeof exportProgress.voiceCount === "number" && exportProgress.totalScenes && (
                     <span>
@@ -1574,8 +1635,8 @@ export default function App() {
                   typeof exportProgress.voiceCount === "number" &&
                   typeof exportProgress.totalScenes === "number" &&
                   exportProgress.voiceCount < exportProgress.totalScenes && (
-                    <p className="rounded-lg border border-[#d4a64a]/35 bg-[#d4a64a]/10 px-2.5 py-1.5 text-[11px] text-[#f2cf78] leading-snug">
-                      Sebagian dubbing server belum tersedia ({exportProgress.voiceCount}/{exportProgress.totalScenes}). Pastikan billing Gemini API aktif di Settings &gt; Secrets lalu klik <strong>Siapkan Semua Suara</strong> agar semua bagian terisi penuh suara Charon.
+                    <p className="rounded-lg border border-[#f5c23b]/40 bg-[#f5c23b]/12 px-2.5 py-1.5 text-[11px] text-[#ffe27a] leading-snug">
+                      Sebagian dubbing server belum tersedia ({exportProgress.voiceCount}/{exportProgress.totalScenes}). Pastikan billing Gemini API aktif lalu klik <strong>Siapkan Semua Suara</strong> agar semua bagian terisi penuh suara Charon.
                     </p>
                   )}
               </div>
@@ -1586,7 +1647,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleCancelExport}
-                  className="rounded-lg border border-[#f5f3ee]/15 px-3 py-1.5 text-xs font-medium text-[#c7c3b8] hover:text-white cursor-pointer"
+                  className="rounded-lg border border-white/20 px-3 py-1.5 text-xs font-medium text-[#dce7ff] hover:text-white cursor-pointer"
                 >
                   Batalkan
                 </button>
@@ -1595,17 +1656,17 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleCloseExportModal}
-                    className="rounded-lg border border-[#f5f3ee]/15 px-3 py-1.5 text-xs font-medium text-[#c7c3b8] hover:text-white cursor-pointer"
+                    className="rounded-lg border border-white/20 px-3 py-1.5 text-xs font-medium text-[#dce7ff] hover:text-white cursor-pointer"
                   >
                     Tutup
                   </button>
                   <a
                     href={exportProgress.downloadUrl}
                     download={exportProgress.filename || "kaleidoskop-kota-banjar-2026.mp4"}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#d4a64a] px-4 py-1.5 text-xs font-semibold text-[#08080a] hover:bg-[#e5bc62] cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#f5c23b] px-4 py-1.5 text-xs font-bold text-[#03153a] hover:bg-[#ffe27a] cursor-pointer"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Unduh {exportProgress.format?.toUpperCase() || "Video"}
+                    Unduh MP4
                     {exportProgress.sizeMb ? ` (${exportProgress.sizeMb} MB)` : ""}
                   </a>
                 </>
@@ -1613,7 +1674,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleCloseExportModal}
-                  className="rounded-lg bg-[#d4a64a] px-4 py-1.5 text-xs font-semibold text-[#08080a] hover:bg-[#e5bc62] cursor-pointer"
+                  className="rounded-lg bg-[#f5c23b] px-4 py-1.5 text-xs font-bold text-[#03153a] hover:bg-[#ffe27a] cursor-pointer"
                 >
                   Selesai
                 </button>
@@ -1624,8 +1685,8 @@ export default function App() {
       )}
 
       {/* Quiet minimal footer */}
-      <footer className="border-t border-[#f5f3ee]/8 px-6 py-4 text-center text-[11px] text-[#a6a39a]">
-        Sinergi Pemerintah dan Masyarakat Kota Banjar di Provinsi Jawa Barat · Banjar Berdaya Bangun Masagi · Data Final 31 Desember 2026
+      <footer className="border-t border-white/10 px-6 py-4 text-center text-[11px] text-[#c8dcff]">
+        Sinergi Pemerintah dan Masyarakat Kota Banjar di Provinsi Jawa Barat · Banjar Berdaya Bangun Masagi
       </footer>
     </div>
   );

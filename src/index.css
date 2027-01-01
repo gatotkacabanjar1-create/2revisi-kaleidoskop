@@ -9,20 +9,21 @@
 
 :root {
   color-scheme: dark;
-  --canvas-obsidian: #08080a;
-  --surface-charcoal: #101014;
-  --surface-elevated: #16161c;
-  --hairline: rgba(245, 243, 238, 0.1);
-  --hairline-gold: rgba(212, 166, 74, 0.34);
-  --gold: #d4a64a;
-  --gold-bright: #f2cf78;
-  --ink-primary: #f5f3ee;
-  --ink-muted: #a6a39a;
+  --canvas-obsidian: #03153a;
+  --surface-charcoal: #06215a;
+  --surface-elevated: #0a317c;
+  --hairline: rgba(255, 255, 255, 0.14);
+  --hairline-gold: rgba(245, 194, 59, 0.55);
+  --gold: #f5c23b;
+  --gold-bright: #ffe27a;
+  --ink-primary: #ffffff;
+  --ink-muted: #c8d8f5;
 }
 
 html,
 body {
-  background-color: var(--canvas-obsidian);
+  background: radial-gradient(circle at 20% 0%, #0a3588 0%, #041944 48%, #020e29 100%);
+  background-attachment: fixed;
   color: var(--ink-primary);
   font-family: var(--font-body);
   overflow-x: hidden;
@@ -198,10 +199,63 @@ h4,
 }
 
 .text-gold-gradient {
-  background: linear-gradient(135deg, #f8e2a0 0%, #d4a64a 55%, #b5842e 100%);
+  display: inline-block;
+  padding-right: 0.14em;
+  margin-right: -0.06em;
+  background: linear-gradient(180deg, #fff3b0 0%, #ffd24d 45%, #e6a219 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+}
+
+.videotron-card,
+.poster-card {
+  position: relative;
+  background: linear-gradient(155deg, rgba(18, 92, 224, 0.96) 0%, rgba(8, 52, 146, 0.96) 50%, rgba(3, 27, 84, 0.98) 100%);
+  border: 2.5px solid #ffd457;
+  box-shadow:
+    0 12px 28px rgba(0, 8, 34, 0.62),
+    0 0 20px rgba(255, 212, 87, 0.36),
+    inset 0 2px 0 rgba(255, 255, 255, 0.68),
+    inset 0 0 0 1px rgba(255, 244, 196, 0.28),
+    inset 0 -10px 26px rgba(1, 12, 48, 0.56);
+}
+
+.poster-medallion {
+  background: radial-gradient(circle at 35% 28%, #ffffff 0%, #eaf2ff 100%);
+  border: 3.5px solid #ffd457;
+  box-shadow:
+    0 5px 16px rgba(0, 10, 42, 0.68),
+    0 0 14px rgba(255, 212, 87, 0.62),
+    inset 0 1.5px 0 #ffffff,
+    inset 0 -2px 6px rgba(10, 56, 150, 0.18);
+}
+
+.poster-ribbon {
+  background: linear-gradient(180deg, #ffffff 0%, #e9f1ff 100%);
+  border: 2.5px solid #ffd042;
+  box-shadow:
+    0 8px 24px rgba(0, 10, 42, 0.58),
+    0 0 18px rgba(255, 210, 77, 0.48),
+    inset 0 1px 0 #ffffff;
+}
+
+.poster-title-shadow {
+  filter: drop-shadow(0 5px 0 rgba(2, 20, 72, 0.72)) drop-shadow(0 8px 18px rgba(0, 8, 32, 0.9));
+}
+
+.poster-photo-feather {
+  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.22) 10%, rgba(0, 0, 0, 0.92) 28%, #000 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.22) 10%, rgba(0, 0, 0, 0.92) 28%, #000 100%);
+}
+
+.poster-photo-feather-soft {
+  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.55) 7%, #000 14%, #000 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.55) 7%, #000 14%, #000 100%);
+}
+
+.videotron-photo {
+  filter: brightness(1.16) contrast(1.06) saturate(1.14);
 }
 
 /* Custom slim scrollbar */
@@ -211,16 +265,16 @@ h4,
 }
 
 ::-webkit-scrollbar-track {
-  background: #0d0d11;
+  background: #041944;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(212, 166, 74, 0.35);
+  background: rgba(245, 194, 59, 0.48);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(212, 166, 74, 0.55);
+  background: rgba(245, 194, 59, 0.72);
 }
 
 @media (prefers-reduced-motion: reduce) {

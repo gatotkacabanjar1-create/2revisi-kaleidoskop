@@ -18,8 +18,8 @@ export function GoldenGauge({
   isFinalLit = false,
 }: GoldenGaugeProps) {
   const clamped = Math.max(0, Math.min(100, value));
-  const strokeWidth = Math.max(11, Math.round(size * 0.06));
-  const radius = (size - strokeWidth * 2) / 2;
+  const strokeWidth = Math.max(18, Math.round(size * 0.105));
+  const radius = (size - strokeWidth * 1.45) / 2;
   const cx = size / 2;
   const cy = size / 2;
   const circumference = 2 * Math.PI * radius;
@@ -132,9 +132,27 @@ export function GoldenGauge({
           cx={cx}
           cy={cy}
           r={radius}
-          fill={isFinalLit ? "rgba(18, 15, 8, 0.68)" : "rgba(8, 8, 10, 0.58)"}
-          stroke="rgba(245, 243, 238, 0.14)"
+          fill={isFinalLit ? "rgba(3, 22, 68, 0.88)" : "rgba(3, 22, 68, 0.8)"}
+          stroke="rgba(255, 240, 180, 0.28)"
           strokeWidth={strokeWidth}
+        />
+
+        {/* Subtle metallic outer gold bevel rim */}
+        <circle
+          cx={cx}
+          cy={cy}
+          r={radius + strokeWidth * 0.56}
+          fill="none"
+          stroke="rgba(255, 242, 186, 0.65)"
+          strokeWidth={2}
+        />
+        <circle
+          cx={cx}
+          cy={cy}
+          r={radius - strokeWidth * 0.56}
+          fill="none"
+          stroke="rgba(255, 226, 122, 0.45)"
+          strokeWidth={1.8}
         />
 
         {/* Soft glowing under-stroke */}
@@ -199,26 +217,28 @@ export function GoldenGauge({
       </svg>
 
       {/* Center readout with glowing halo */}
-      <div className="absolute inset-0 z-20 flex flex-col items-center justify-center text-center px-5">
+      <div className="absolute inset-0 z-20 flex flex-col items-center justify-center text-center px-6">
         <span
-          className="font-mono font-bold tabular-nums tracking-tight text-gold-gradient leading-none"
+          className="font-display italic font-black tabular-nums tracking-tight text-gold-gradient leading-none"
           style={{
-            fontSize: "clamp(1.65rem, 4.2vw, 2.55rem)",
+            fontSize: `clamp(1.75rem, ${Math.round(size * 0.19)}px, 3.6rem)`,
             filter: isFinalLit
-              ? "drop-shadow(0 0 18px rgba(255, 224, 122, 0.75))"
-              : "drop-shadow(0 0 8px rgba(212, 166, 74, 0.35))",
+              ? "drop-shadow(0 0 18px rgba(255, 224, 122, 0.85))"
+              : "drop-shadow(0 0 10px rgba(245, 194, 59, 0.5))",
           }}
         >
           {clamped.toFixed(2).replace(".", ",")}%
         </span>
         <span
-          className={`mt-1.5 text-[11px] sm:text-xs font-bold leading-tight transition-colors ${
-            isFinalLit ? "text-[#fff4c8]" : "text-[#f5f3ee]/85"
+          className={`mt-1.5 text-xs sm:text-sm lg:text-base font-extrabold leading-tight transition-colors ${
+            isFinalLit ? "text-[#fff4b8]" : "text-white"
           }`}
         >
           {label}
         </span>
-        <span className="mt-0.5 text-[10px] sm:text-[11px] font-semibold text-[#f1ede2]/90 leading-tight">{sublabel}</span>
+        {sublabel && (
+          <span className="mt-0.5 text-[11px] sm:text-xs font-bold text-[#c8dcff] leading-tight">{sublabel}</span>
+        )}
       </div>
     </div>
   );
